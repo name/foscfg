@@ -19,11 +19,12 @@ func main() {
 	}
 
 	app := &cli.App{
-		HomeDir: homeDir,
-		Stdout:  os.Stdout,
-		Stderr:  os.Stderr,
-		Secrets: secrets.NewWindowsCredStore(),
-		Version: version,
+		HomeDir:      homeDir,
+		Stdout:       os.Stdout,
+		Stderr:       os.Stderr,
+		Secrets:      secrets.NewWindowsCredStore(),
+		PromptSecret: secrets.ReadSecretPrompt,
+		Version:      version,
 	}
 
 	os.Exit(app.Run(os.Args[1:]))

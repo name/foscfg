@@ -21,12 +21,14 @@ func (a *App) runHistory(args []string) int {
 		diffFlag       string
 		diffLatestFlag bool
 		jsonOut        bool
+		recoverFlag    bool
 	)
 
 	fs.IntVar(&limitFlag, "limit", 20, "Maximum number of recent revisions to show")
 	fs.StringVar(&diffFlag, "diff", "", "Compare two revisions, e.g. --diff 1,2")
 	fs.BoolVar(&diffLatestFlag, "diff-latest", false, "Compare the two most recent revisions")
 	fs.BoolVar(&jsonOut, "json", false, "Output revision history as JSON")
+	fs.BoolVar(&recoverFlag, "recover", false, "Prompt for recovery passphrase instead of using local Windows Credential Manager key")
 
 	valueFlags := map[string]bool{"limit": true, "diff": true}
 	if err := fs.Parse(normalizeFlagArgs(args, valueFlags)); err != nil {
@@ -56,13 +58,31 @@ func (a *App) runHistory(args []string) int {
 		return 1
 	}
 
+	resolveKEK := func() ([]byte, error) {
+		if !recoverFlag {
+			if k, kErr := loadVaultKEK(cfg, a.Secrets, ""); kErr == nil {
+				return k, nil
+			}
+		}
+		entered, pErr := a.promptSecret("Recovery passphrase: ")
+		if pErr != nil {
+			return nil, pErr
+		}
+		return loadVaultKEK(cfg, a.Secrets, entered)
+	}
+
 	if diffLatestFlag {
 		if len(idx.Snapshots) < 2 {
 			fmt.Fprintf(a.Stderr, "Need at least 2 snapshots for %q to diff latest.\n", deviceName)
 			return 1
 		}
+		kek, kekErr := resolveKEK()
+		if kekErr != nil {
+			fmt.Fprintf(a.Stderr, "Error: %v\n", kekErr)
+			return 1
+		}
 		n := len(idx.Snapshots)
-		out, diffErr := storage.DiffSnapshots(cfg.StorageDir, deviceName, idx.Snapshots[n-2].Revision, idx.Snapshots[n-1].Revision)
+		out, diffErr := storage.DiffSnapshots(cfg.StorageDir, deviceName, idx.Snapshots[n-2].Revision, idx.Snapshots[n-1].Revision, kek)
 		if diffErr != nil {
 			fmt.Fprintf(a.Stderr, "Error computing diff: %v\n", diffErr)
 			return 1
@@ -83,7 +103,12 @@ func (a *App) runHistory(args []string) int {
 			fmt.Fprintln(a.Stderr, "Invalid revision numbers in --diff.")
 			return 1
 		}
-		out, diffErr := storage.DiffSnapshots(cfg.StorageDir, deviceName, revA, revB)
+		kek, kekErr := resolveKEK()
+		if kekErr != nil {
+			fmt.Fprintf(a.Stderr, "Error: %v\n", kekErr)
+			return 1
+		}
+		out, diffErr := storage.DiffSnapshots(cfg.StorageDir, deviceName, revA, revB, kek)
 		if diffErr != nil {
 			fmt.Fprintf(a.Stderr, "Error computing diff: %v\n", diffErr)
 			return 1

@@ -22,14 +22,23 @@ const (
 
 var validDeviceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
-// AppConfig stores global CLI settings and the non-secret device inventory.
-type AppConfig struct {
-	Version    int      `json:"version"`
-	StorageDir string   `json:"storage_dir"`
-	Devices    []Device `json:"devices"`
+type EncryptionConfig struct {
+	Enabled            bool   `json:"enabled"`
+	KDF                string `json:"kdf,omitempty"`
+	Iterations         int    `json:"iterations,omitempty"`
+	RecoverySalt       string `json:"recovery_salt,omitempty"`
+	WrappedRecoveryKEK string `json:"wrapped_recovery_kek,omitempty"`
+	RecoveryNonce      string `json:"recovery_nonce,omitempty"`
+	InitializedAt      string `json:"initialized_at,omitempty"`
 }
 
-// Device describes a FortiOS target without storing any secrets.
+type AppConfig struct {
+	Version    int              `json:"version"`
+	StorageDir string           `json:"storage_dir"`
+	Encryption EncryptionConfig `json:"encryption"`
+	Devices    []Device         `json:"devices"`
+}
+
 type Device struct {
 	Name      string `json:"name"`
 	Host      string `json:"host"`
@@ -43,7 +52,6 @@ type Device struct {
 	UpdatedAt string `json:"updated_at"`
 }
 
-// ValidateDeviceName ensures a device alias is safe for Windows paths and Credential Manager targets.
 func ValidateDeviceName(name string) (string, error) {
 	norm := strings.ToLower(strings.TrimSpace(name))
 	if !validDeviceName.MatchString(norm) {
@@ -52,7 +60,6 @@ func ValidateDeviceName(name string) (string, error) {
 	return norm, nil
 }
 
-// NormalizeHost parses a host or URL into a clean host and optional port.
 func NormalizeHost(raw string, defaultPort int) (host string, port int, err error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -80,14 +87,12 @@ func NormalizeHost(raw string, defaultPort int) (host string, port int, err erro
 	return host, port, nil
 }
 
-// BaseURL returns the HTTPS base URL for the FortiOS target.
 func (d Device) BaseURL() string {
 	port := d.Port
 	if port <= 0 {
 		port = 443
 	}
 	if strings.Contains(d.Host, ":") {
-		// IPv6 address
 		return fmt.Sprintf("https://[%s]:%d", d.Host, port)
 	}
 	if port == 443 {
@@ -96,7 +101,6 @@ func (d Device) BaseURL() string {
 	return fmt.Sprintf("https://%s:%d", d.Host, port)
 }
 
-// DefaultHomeDir returns %LOCALAPPDATA%\foscfg (or FOSCFG_HOME if set).
 func DefaultHomeDir() (string, error) {
 	if env := strings.TrimSpace(os.Getenv("FOSCFG_HOME")); env != "" {
 		return filepath.Clean(env), nil
@@ -112,12 +116,10 @@ func DefaultHomeDir() (string, error) {
 	return filepath.Join(localAppData, "foscfg"), nil
 }
 
-// ConfigFilePath returns the full path to config.json inside homeDir.
 func ConfigFilePath(homeDir string) string {
 	return filepath.Join(homeDir, "config.json")
 }
 
-// Load reads config.json from homeDir, returning a default config if it does not exist yet.
 func Load(homeDir string) (*AppConfig, error) {
 	path := ConfigFilePath(homeDir)
 	data, err := os.ReadFile(path)
@@ -145,7 +147,6 @@ func Load(homeDir string) (*AppConfig, error) {
 	return &cfg, nil
 }
 
-// Save atomically writes config.json to homeDir.
 func Save(homeDir string, cfg *AppConfig) error {
 	if err := os.MkdirAll(homeDir, 0o700); err != nil {
 		return fmt.Errorf("create config dir %s: %w", homeDir, err)
@@ -175,7 +176,6 @@ func Save(homeDir string, cfg *AppConfig) error {
 	return nil
 }
 
-// FindDevice looks up a device by name (case-insensitive).
 func (c *AppConfig) FindDevice(name string) (*Device, bool) {
 	target := strings.ToLower(strings.TrimSpace(name))
 	for i := range c.Devices {
@@ -186,7 +186,6 @@ func (c *AppConfig) FindDevice(name string) (*Device, bool) {
 	return nil, false
 }
 
-// UpsertDevice adds a new device or updates an existing device cleanly without duplicates.
 func (c *AppConfig) UpsertDevice(d Device) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	d.Name = strings.ToLower(strings.TrimSpace(d.Name))
@@ -215,7 +214,6 @@ func (c *AppConfig) UpsertDevice(d Device) {
 	c.Devices = append(c.Devices, d)
 }
 
-// RemoveDevice removes a device by name and returns true if it existed.
 func (c *AppConfig) RemoveDevice(name string) bool {
 	target := strings.ToLower(strings.TrimSpace(name))
 	for i := range c.Devices {

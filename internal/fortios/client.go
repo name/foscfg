@@ -14,14 +14,12 @@ import (
 	"time"
 )
 
-// SystemStatus holds non-sensitive device metadata retrieved via read-only monitor API.
 type SystemStatus struct {
 	Hostname string `json:"hostname"`
 	Serial   string `json:"serial"`
 	Version  string `json:"version"`
 }
 
-// Client is a strictly read-only FortiOS REST API client for configuration backups.
 type Client struct {
 	baseURL    string
 	httpClient *http.Client
@@ -32,10 +30,9 @@ type Client struct {
 	loggedIn   bool
 }
 
-// Options configures a FortiOS client.
 type Options struct {
 	BaseURL  string
-	AuthType string // "token" or "password"
+	AuthType string
 	Token    string
 	Username string
 	Password string
@@ -43,7 +40,6 @@ type Options struct {
 	Timeout  time.Duration
 }
 
-// NewClient constructs a strictly read-only FortiOS client.
 func NewClient(opts Options) (*Client, error) {
 	if opts.Timeout <= 0 {
 		opts.Timeout = 30 * time.Second
@@ -54,7 +50,7 @@ func NewClient(opts Options) (*Client, error) {
 	}
 	tr := &http.Transport{
 		TLSClientConfig: &tls.Config{
-			InsecureSkipVerify: opts.Insecure, //nolint:gosec // explicit per-device setting for self-signed FortiGate certs
+			InsecureSkipVerify: opts.Insecure,
 		},
 	}
 	return &Client{
@@ -71,7 +67,6 @@ func NewClient(opts Options) (*Client, error) {
 	}, nil
 }
 
-// Close logs out of any active username/password session.
 func (c *Client) Close(ctx context.Context) error {
 	if !c.loggedIn {
 		return nil
@@ -134,7 +129,6 @@ func (c *Client) ensureAuth(ctx context.Context) error {
 				break
 			}
 		}
-		// FortiOS /logincheck returns "0" on invalid credentials or "-1" on error.
 		if !hasSessionCookie || body == "0" || strings.HasPrefix(body, "-1") {
 			return errors.New("FortiOS authentication failed (invalid username/password or access denied)")
 		}
@@ -168,7 +162,6 @@ func (c *Client) doReadOnlyGET(ctx context.Context, path string) ([]byte, int, e
 	return data, resp.StatusCode, nil
 }
 
-// FetchStatus queries the read-only system status monitor endpoint.
 func (c *Client) FetchStatus(ctx context.Context) (SystemStatus, error) {
 	data, code, err := c.doReadOnlyGET(ctx, "/api/v2/monitor/system/status")
 	if err != nil {
@@ -198,7 +191,6 @@ func (c *Client) FetchStatus(ctx context.Context) (SystemStatus, error) {
 	}, nil
 }
 
-// DownloadBackup downloads the FortiOS configuration using the strictly read-only backup monitor endpoint.
 func (c *Client) DownloadBackup(ctx context.Context, scope, vdom string) ([]byte, error) {
 	q := url.Values{}
 	if strings.EqualFold(scope, "vdom") && strings.TrimSpace(vdom) != "" {

@@ -8,16 +8,22 @@ import (
 	"foscfg/internal/secrets"
 )
 
-// App wires together dependencies for CLI command execution.
 type App struct {
-	HomeDir string
-	Stdout  io.Writer
-	Stderr  io.Writer
-	Secrets secrets.Store
-	Version string
+	HomeDir      string
+	Stdout       io.Writer
+	Stderr       io.Writer
+	Secrets      secrets.Store
+	PromptSecret func(string) (string, error)
+	Version      string
 }
 
-// Run dispatches subcommands and returns a Windows process exit code.
+func (a *App) promptSecret(prompt string) (string, error) {
+	if a.PromptSecret != nil {
+		return a.PromptSecret(prompt)
+	}
+	return secrets.ReadSecretPrompt(prompt)
+}
+
 func (a *App) Run(args []string) int {
 	if len(args) == 0 {
 		a.printUsage()
@@ -42,6 +48,8 @@ func (a *App) Run(args []string) int {
 		return a.runList(rest)
 	case "history":
 		return a.runHistory(rest)
+	case "export", "decrypt":
+		return a.runExport(rest)
 	default:
 		fmt.Fprintf(a.Stderr, "Unknown command %q.\n\n", args[0])
 		a.printUsage()
@@ -60,6 +68,7 @@ Commands:
   backup     Pull and store the latest configuration from one, multiple, or all devices
   list       Show configured devices and latest backup status
   history    Show saved configuration revisions and diffs for a device
+  export     Decrypt and export a saved backup snapshot for a device (alias: decrypt)
   version    Print foscfg version
   help       Show this help message
 
@@ -71,13 +80,12 @@ Examples:
   foscfg backup --all
   foscfg list
   foscfg history fw-hq --diff-latest
+  foscfg export fw-hq --rev 2 --out fw-hq.conf
 
 Run "foscfg <command> --help" for command-specific flags.
 `)
 }
 
-// normalizeFlagArgs moves flag tokens before positional arguments so Go's flag.FlagSet
-// accepts flags both before and after positional arguments (e.g. "history fw-hq --diff-latest").
 func normalizeFlagArgs(args []string, valueFlags map[string]bool) []string {
 	var flags []string
 	var pos []string

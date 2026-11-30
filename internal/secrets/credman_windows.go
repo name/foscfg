@@ -1,5 +1,3 @@
-//go:build windows
-
 package secrets
 
 import (
@@ -16,7 +14,7 @@ import (
 const (
 	credTypeGeneric          uint32 = 1
 	credPersistLocalMachine  uint32 = 2
-	errNotFoundWin32         uint32 = 1168 // ERROR_NOT_FOUND
+	errNotFoundWin32         uint32 = 1168
 	enableEchoInput          uint32 = 0x0004
 )
 
@@ -37,7 +35,6 @@ type filetime struct {
 	HighDateTime uint32
 }
 
-// winCredential mirrors the Win32 CREDENTIALW struct.
 type winCredential struct {
 	Flags              uint32
 	Type               uint32
@@ -53,10 +50,8 @@ type winCredential struct {
 	UserName           *uint16
 }
 
-// WindowsCredStore stores device credentials in Windows Credential Manager.
 type WindowsCredStore struct{}
 
-// NewWindowsCredStore creates a credential store backed by Windows Credential Manager.
 func NewWindowsCredStore() *WindowsCredStore {
 	return &WindowsCredStore{}
 }
@@ -97,6 +92,19 @@ func (s *WindowsCredStore) DeleteAll(device string) error {
 	return errors.Join(errs...)
 }
 
+func (s *WindowsCredStore) SetVaultKEK(kekB64 string) error {
+	return writeGenericCred(VaultKEKTarget, "vault-kek", kekB64, "foscfg backup encryption key")
+}
+
+func (s *WindowsCredStore) GetVaultKEK() (string, error) {
+	_, secret, err := readGenericCred(VaultKEKTarget)
+	return secret, err
+}
+
+func (s *WindowsCredStore) DeleteVaultKEK() error {
+	return deleteGenericCred(VaultKEKTarget)
+}
+
 func writeGenericCred(target, username, secret, comment string) error {
 	targetPtr, err := syscall.UTF16PtrFromString(target)
 	if err != nil {
@@ -111,7 +119,6 @@ func writeGenericCred(target, username, secret, comment string) error {
 		return err
 	}
 
-	// Store secret as UTF-16LE bytes (native Windows Credential Manager convention).
 	u16 := utf16.Encode([]rune(secret))
 	blob := make([]byte, len(u16)*2)
 	for i, v := range u16 {
@@ -214,7 +221,6 @@ func utf16PtrToString(p *uint16) string {
 	return string(utf16.Decode(u16))
 }
 
-// ReadSecretPrompt reads a secret from stdin with console echo disabled when attached to a Windows console.
 func ReadSecretPrompt(prompt string) (string, error) {
 	fmt.Fprint(os.Stdout, prompt)
 	handle := os.Stdin.Fd()
