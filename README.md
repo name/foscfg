@@ -95,6 +95,26 @@ Export any revision back to a plaintext `.conf` file for restoring into FortiOS:
 .\foscfg.exe decrypt fw-hq --rev 2 --out .\fw-hq-rev2.conf --recover
 ```
 
+## Migrating to a New Server (DR / Server Move)
+
+Because Windows Credential Manager entries stay on the old machine, migrating `foscfg` to a new server takes two steps:
+
+1. **Copy your `foscfg` data folder** (`%LOCALAPPDATA%\foscfg`, or your custom `config.json` + backup directory) to the new server.
+2. **Run `migrate`** on the new server with your **recovery passphrase**:
+
+```powershell
+# If you copied the folder directly into %LOCALAPPDATA%\foscfg on the new server:
+.\foscfg.exe migrate
+
+# Or import from a copied folder / drive path:
+.\foscfg.exe migrate --from D:\old-foscfg
+
+# Optional: only restore the vault key for decrypt/export/diff without re-entering device tokens yet:
+.\foscfg.exe migrate --from D:\old-foscfg --skip-devices
+```
+
+`migrate` prompts securely for your recovery passphrase, restores the vault key into the new server's Windows Credential Manager, and optionally prompts for each device's API token/password so `foscfg backup` can resume immediately.
+
 ## Local Storage Layout
 
 By default, `foscfg` stores its configuration and encrypted backups under `%LOCALAPPDATA%\foscfg` (override with `FOSCFG_HOME` or `--storage-dir` during `setup`):
