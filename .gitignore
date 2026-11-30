@@ -1,0 +1,7 @@
+# Built binaries
+/*.exe
+/foscfg
+
+# Local test artifacts / backups
+/backups/
+.foscfg-test/
