@@ -10,43 +10,43 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"foscfg/internal/crypto"
 )
 
-// SnapshotMeta records metadata for a single saved configuration snapshot.
 type SnapshotMeta struct {
-	Revision  int    `json:"revision"`
-	Timestamp string `json:"timestamp"`
-	Filename  string `json:"filename"`
-	SHA256    string `json:"sha256"`
-	SizeBytes int64  `json:"size_bytes"`
-	Hostname  string `json:"hostname,omitempty"`
-	Serial    string `json:"serial,omitempty"`
-	Version   string `json:"version,omitempty"`
+	Revision     int    `json:"revision"`
+	Timestamp    string `json:"timestamp"`
+	Filename     string `json:"filename"`
+	SHA256       string `json:"sha256"`
+	SizeBytes    int64  `json:"size_bytes"`
+	Hostname     string `json:"hostname,omitempty"`
+	Serial       string `json:"serial,omitempty"`
+	Version      string `json:"version,omitempty"`
+	Encrypted    bool   `json:"encrypted,omitempty"`
+	WrappedDEK   string `json:"wrapped_dek,omitempty"`
+	WrappedNonce string `json:"wrapped_nonce,omitempty"`
+	DataNonce    string `json:"data_nonce,omitempty"`
 }
 
-// DeviceIndex tracks all saved configuration snapshots for one device.
 type DeviceIndex struct {
 	Device        string         `json:"device"`
 	LastCheckedAt string         `json:"last_checked_at"`
 	Snapshots     []SnapshotMeta `json:"snapshots"`
 }
 
-// DeviceDir returns the backup directory for a device.
 func DeviceDir(storageDir, device string) string {
 	return filepath.Join(storageDir, strings.ToLower(strings.TrimSpace(device)))
 }
 
-// SnapshotsDir returns the snapshots subdirectory for a device.
 func SnapshotsDir(storageDir, device string) string {
 	return filepath.Join(DeviceDir(storageDir, device), "snapshots")
 }
 
-// IndexPath returns the index.json path for a device.
 func IndexPath(storageDir, device string) string {
 	return filepath.Join(DeviceDir(storageDir, device), "index.json")
 }
 
-// LoadIndex reads a device's index.json, returning an empty index if none exists yet.
 func LoadIndex(storageDir, device string) (*DeviceIndex, error) {
 	path := IndexPath(storageDir, device)
 	data, err := os.ReadFile(path)
@@ -91,9 +91,11 @@ func saveIndex(storageDir string, idx *DeviceIndex) error {
 	return nil
 }
 
-// SaveSnapshot stores a configuration snapshot if its SHA-256 differs from the latest snapshot (or force is true).
-// It returns the resulting SnapshotMeta, whether a new snapshot was written, and any error.
-func SaveSnapshot(storageDir, device string, content []byte, hostname, serial, version string, force bool) (SnapshotMeta, bool, error) {
+func SaveSnapshot(storageDir, device string, content, kek []byte, hostname, serial, version string, force bool) (SnapshotMeta, bool, error) {
+	if len(kek) != crypto.KeySize {
+		return SnapshotMeta{}, false, errors.New("encryption key is required to save backups")
+	}
+
 	idx, err := LoadIndex(storageDir, device)
 	if err != nil {
 		return SnapshotMeta{}, false, err
@@ -115,6 +117,11 @@ func SaveSnapshot(storageDir, device string, content []byte, hostname, serial, v
 		}
 	}
 
+	wrappedDEK, wrappedNonce, dataNonce, ciphertext, err := crypto.EncryptSnapshot(kek, content)
+	if err != nil {
+		return SnapshotMeta{}, false, fmt.Errorf("encrypt snapshot: %w", err)
+	}
+
 	snapDir := SnapshotsDir(storageDir, device)
 	if err := os.MkdirAll(snapDir, 0o700); err != nil {
 		return SnapshotMeta{}, false, fmt.Errorf("create snapshots dir %s: %w", snapDir, err)
@@ -125,26 +132,30 @@ func SaveSnapshot(storageDir, device string, content []byte, hostname, serial, v
 		rev = idx.Snapshots[len(idx.Snapshots)-1].Revision + 1
 	}
 
-	filename := now.Format("2006-01-02T15-04-05Z") + ".conf"
+	filename := now.Format("2006-01-02T15-04-05Z") + ".conf.enc"
 	fullPath := filepath.Join(snapDir, filename)
 	if _, statErr := os.Stat(fullPath); statErr == nil {
-		filename = fmt.Sprintf("%s-r%d.conf", now.Format("2006-01-02T15-04-05Z"), rev)
+		filename = fmt.Sprintf("%s-r%d.conf.enc", now.Format("2006-01-02T15-04-05Z"), rev)
 		fullPath = filepath.Join(snapDir, filename)
 	}
 
-	if err := os.WriteFile(fullPath, content, 0o600); err != nil {
+	if err := os.WriteFile(fullPath, ciphertext, 0o600); err != nil {
 		return SnapshotMeta{}, false, fmt.Errorf("write snapshot %s: %w", fullPath, err)
 	}
 
 	meta := SnapshotMeta{
-		Revision:  rev,
-		Timestamp: now.Format(time.RFC3339),
-		Filename:  filename,
-		SHA256:    hashHex,
-		SizeBytes: int64(len(content)),
-		Hostname:  hostname,
-		Serial:    serial,
-		Version:   version,
+		Revision:     rev,
+		Timestamp:    now.Format(time.RFC3339),
+		Filename:     filename,
+		SHA256:       hashHex,
+		SizeBytes:    int64(len(content)),
+		Hostname:     hostname,
+		Serial:       serial,
+		Version:      version,
+		Encrypted:    true,
+		WrappedDEK:   wrappedDEK,
+		WrappedNonce: wrappedNonce,
+		DataNonce:    dataNonce,
 	}
 	idx.Snapshots = append(idx.Snapshots, meta)
 	if err := saveIndex(storageDir, idx); err != nil {
@@ -153,8 +164,7 @@ func SaveSnapshot(storageDir, device string, content []byte, hostname, serial, v
 	return meta, true, nil
 }
 
-// ReadSnapshotContent loads the raw text of a specific revision from disk.
-func ReadSnapshotContent(storageDir, device string, rev int) (SnapshotMeta, string, error) {
+func ReadSnapshotContent(storageDir, device string, rev int, kek []byte) (SnapshotMeta, string, error) {
 	idx, err := LoadIndex(storageDir, device)
 	if err != nil {
 		return SnapshotMeta{}, "", err
@@ -166,19 +176,28 @@ func ReadSnapshotContent(storageDir, device string, rev int) (SnapshotMeta, stri
 			if readErr != nil {
 				return SnapshotMeta{}, "", fmt.Errorf("read snapshot %s: %w", fullPath, readErr)
 			}
+			if s.Encrypted {
+				if len(kek) != crypto.KeySize {
+					return SnapshotMeta{}, "", errors.New("decryption key required for encrypted snapshot")
+				}
+				pt, decErr := crypto.DecryptSnapshot(kek, s.WrappedDEK, s.WrappedNonce, s.DataNonce, raw)
+				if decErr != nil {
+					return SnapshotMeta{}, "", decErr
+				}
+				return s, string(pt), nil
+			}
 			return s, string(raw), nil
 		}
 	}
 	return SnapshotMeta{}, "", fmt.Errorf("revision %d not found for device %q", rev, device)
 }
 
-// DiffSnapshots returns a readable line-by-line diff between two revisions of a device's configuration.
-func DiffSnapshots(storageDir, device string, revA, revB int) (string, error) {
-	metaA, textA, err := ReadSnapshotContent(storageDir, device, revA)
+func DiffSnapshots(storageDir, device string, revA, revB int, kek []byte) (string, error) {
+	metaA, textA, err := ReadSnapshotContent(storageDir, device, revA, kek)
 	if err != nil {
 		return "", err
 	}
-	metaB, textB, err := ReadSnapshotContent(storageDir, device, revB)
+	metaB, textB, err := ReadSnapshotContent(storageDir, device, revB, kek)
 	if err != nil {
 		return "", err
 	}
@@ -211,12 +230,11 @@ func splitLines(s string) []string {
 }
 
 type diffOp struct {
-	kind byte // ' ', '-', '+'
+	kind byte
 	line string
 }
 
 func unifiedLikeDiff(a, b []string, context int) []string {
-	// Trim common prefix and suffix for efficiency on large FortiOS configs.
 	prefix := 0
 	for prefix < len(a) && prefix < len(b) && a[prefix] == b[prefix] {
 		prefix++
@@ -241,7 +259,6 @@ func unifiedLikeDiff(a, b []string, context int) []string {
 		ops = append(ops, diffOp{' ', a[i]})
 	}
 
-	// Emit only hunks with surrounding context.
 	var changed []int
 	for i, op := range ops {
 		if op.kind != ' ' {
@@ -278,7 +295,6 @@ func unifiedLikeDiff(a, b []string, context int) []string {
 
 func lcsDiff(a, b []string) []diffOp {
 	n, m := len(a), len(b)
-	// Guard against huge quadratic DP on completely different files.
 	if n*m > 4_000_000 {
 		var ops []diffOp
 		for _, l := range a {

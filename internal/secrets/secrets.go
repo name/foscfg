@@ -6,16 +6,13 @@ import (
 	"strings"
 )
 
-// ErrNotFound is returned when a requested credential does not exist in the vault.
 var ErrNotFound = errors.New("credential not found")
 
-// Credential represents a secret stored for a FortiOS device.
 type Credential struct {
 	Username string
 	Secret   string
 }
 
-// Store defines operations for securely persisting and retrieving device credentials.
 type Store interface {
 	SetToken(device, token string) error
 	GetToken(device string) (string, error)
@@ -26,9 +23,14 @@ type Store interface {
 	DeletePassword(device string) error
 
 	DeleteAll(device string) error
+
+	SetVaultKEK(kekB64 string) error
+	GetVaultKEK() (string, error)
+	DeleteVaultKEK() error
 }
 
-// TargetName builds a deterministic Windows Credential Manager target identifier.
+const VaultKEKTarget = "foscfg:_vault:kek"
+
 func TargetName(device, kind string) string {
 	return fmt.Sprintf("foscfg:%s:%s", strings.ToLower(strings.TrimSpace(device)), kind)
 }
