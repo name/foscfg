@@ -57,6 +57,12 @@ func (a *App) runBackup(args []string) int {
 		return 1
 	}
 
+	kek, err := loadVaultKEK(cfg, a.Secrets, "")
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "Error: %v\n", err)
+		return 1
+	}
+
 	var targets []config.Device
 	var requested []string
 	requested = append(requested, deviceFlags...)
@@ -83,7 +89,7 @@ func (a *App) runBackup(args []string) int {
 
 	failures := 0
 	for _, dev := range targets {
-		if err := a.backupOne(dev, cfg.StorageDir, forceFlag, timeoutFlag); err != nil {
+		if err := a.backupOne(dev, cfg.StorageDir, kek, forceFlag, timeoutFlag); err != nil {
 			failures++
 			fmt.Fprintf(a.Stderr, "[FAILED] %s (%s): %v\n", dev.Name, dev.BaseURL(), err)
 		}
@@ -96,7 +102,7 @@ func (a *App) runBackup(args []string) int {
 	return 0
 }
 
-func (a *App) backupOne(dev config.Device, storageDir string, force bool, timeout time.Duration) error {
+func (a *App) backupOne(dev config.Device, storageDir string, kek []byte, force bool, timeout time.Duration) error {
 	opts := fortios.Options{
 		BaseURL:  dev.BaseURL(),
 		AuthType: dev.AuthType,
@@ -131,7 +137,6 @@ func (a *App) backupOne(dev config.Device, storageDir string, force bool, timeou
 		_ = client.Close(logoutCtx)
 	}()
 
-	// Best-effort read-only metadata lookup; backup still proceeds if status endpoint is restricted.
 	st, _ := client.FetchStatus(ctx)
 
 	rawCfg, err := client.DownloadBackup(ctx, dev.Scope, dev.VDOM)
@@ -139,7 +144,7 @@ func (a *App) backupOne(dev config.Device, storageDir string, force bool, timeou
 		return err
 	}
 
-	meta, changed, err := storage.SaveSnapshot(storageDir, dev.Name, rawCfg, st.Hostname, st.Serial, st.Version, force)
+	meta, changed, err := storage.SaveSnapshot(storageDir, dev.Name, rawCfg, kek, st.Hostname, st.Serial, st.Version, force)
 	if err != nil {
 		return err
 	}

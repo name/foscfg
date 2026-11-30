@@ -17,9 +17,10 @@ import (
 )
 
 type memSecrets struct {
-	mu     sync.Mutex
-	tokens map[string]string
-	passes map[string]secrets.Credential
+	mu       sync.Mutex
+	tokens   map[string]string
+	passes   map[string]secrets.Credential
+	vaultKEK string
 }
 
 func newMemSecrets() *memSecrets {
@@ -80,6 +81,29 @@ func (m *memSecrets) DeletePassword(d string) error {
 func (m *memSecrets) DeleteAll(d string) error {
 	_ = m.DeleteToken(d)
 	_ = m.DeletePassword(d)
+	return nil
+}
+
+func (m *memSecrets) SetVaultKEK(kekB64 string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.vaultKEK = kekB64
+	return nil
+}
+
+func (m *memSecrets) GetVaultKEK() (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.vaultKEK == "" {
+		return "", secrets.ErrNotFound
+	}
+	return m.vaultKEK, nil
+}
+
+func (m *memSecrets) DeleteVaultKEK() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.vaultKEK = ""
 	return nil
 }
 
@@ -147,6 +171,7 @@ func TestEndToEndSetupBackupListHistory(t *testing.T) {
 	homeDir := t.TempDir()
 	store := newMemSecrets()
 
+	var recoveryPass string
 	run := func(args ...string) (int, string, string) {
 		var out, errBuf bytes.Buffer
 		app := &App{
@@ -154,13 +179,15 @@ func TestEndToEndSetupBackupListHistory(t *testing.T) {
 			Stdout:  &out,
 			Stderr:  &errBuf,
 			Secrets: store,
+			PromptSecret: func(string) (string, error) {
+				return recoveryPass, nil
+			},
 			Version: "test",
 		}
 		code := app.Run(args)
 		return code, out.String(), errBuf.String()
 	}
 
-	// 1. Setup token-based device with --verify
 	code, out, errOut := run("setup", "--device", "fw-tok", "--host", host, "--port", port, "--auth-type", "token", "--token", "valid-token", "--insecure", "--verify")
 	if code != 0 {
 		t.Fatalf("setup fw-tok failed (%d): %s\n%s", code, out, errOut)
@@ -168,8 +195,21 @@ func TestEndToEndSetupBackupListHistory(t *testing.T) {
 	if !strings.Contains(out, "Verified: hostname=fw-test") {
 		t.Fatalf("expected verify output, got: %s", out)
 	}
+	if !strings.Contains(out, "Recovery passphrase") {
+		t.Fatalf("expected recovery passphrase in setup output, got: %s", out)
+	}
 
-	// Ensure config.json does NOT contain the token
+	for _, line := range strings.Split(out, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.Count(trimmed, "-") == 5 && len(trimmed) == 29 {
+			recoveryPass = trimmed
+			break
+		}
+	}
+	if recoveryPass == "" {
+		t.Fatalf("failed to parse generated recovery passphrase from:\n%s", out)
+	}
+
 	rawCfg, err := os.ReadFile(filepath.Join(homeDir, "config.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -178,13 +218,11 @@ func TestEndToEndSetupBackupListHistory(t *testing.T) {
 		t.Fatal("secret token leaked into config.json")
 	}
 
-	// 2. Setup password-based device
 	code, out, errOut = run("setup", "--device", "fw-pw", "--host", host, "--port", port, "--auth-type", "password", "--username", "admin", "--password", "pass123", "--insecure")
 	if code != 0 {
 		t.Fatalf("setup fw-pw failed (%d): %s\n%s", code, out, errOut)
 	}
 
-	// 3. Re-run setup on fw-tok to verify no duplicate entry is created
 	code, _, errOut = run("setup", "--device", "fw-tok", "--host", host, "--port", port, "--auth-type", "token", "--token", "valid-token", "--insecure")
 	if code != 0 {
 		t.Fatalf("re-setup failed: %s", errOut)
@@ -197,13 +235,26 @@ func TestEndToEndSetupBackupListHistory(t *testing.T) {
 		t.Fatalf("expected 2 devices (no duplicates), got %d", len(loadedCfg.Devices))
 	}
 
-	// 4. Backup with no target args (defaults to all devices in inventory)
+	savedKEK, _ := store.GetVaultKEK()
+	_ = store.DeleteVaultKEK()
+	code, _, errOut = run("backup")
+	if code == 0 {
+		t.Fatal("expected backup to fail when vault KEK is missing")
+	}
+	if !strings.Contains(errOut, "vault encryption key") {
+		t.Fatalf("unexpected error when KEK missing: %s", errOut)
+	}
+	_ = store.SetVaultKEK(savedKEK)
+
 	code, out, errOut = run("backup")
 	if code != 0 {
 		t.Fatalf("backup (all default) failed (%d): %s\n%s", code, out, errOut)
 	}
 	if !strings.Contains(out, "fw-tok") || !strings.Contains(out, "fw-pw") || !strings.Contains(out, "[SAVED]") {
 		t.Fatalf("expected [SAVED] for both devices, got: %s", out)
+	}
+	if !strings.Contains(out, ".conf.enc") {
+		t.Fatalf("expected encrypted .conf.enc filename, got: %s", out)
 	}
 	mu.Lock()
 	if !loggedOut {
@@ -212,7 +263,18 @@ func TestEndToEndSetupBackupListHistory(t *testing.T) {
 	}
 	mu.Unlock()
 
-	// 5. Second backup with identical config -> UNCHANGED
+	snapFiles, err := filepath.Glob(filepath.Join(loadedCfg.StorageDir, "fw-tok", "snapshots", "*.conf.enc"))
+	if err != nil || len(snapFiles) != 1 {
+		t.Fatalf("expected 1 encrypted snapshot file, got %v (err=%v)", snapFiles, err)
+	}
+	encBytes, err := os.ReadFile(snapFiles[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encBytes), "config system global") {
+		t.Fatal("snapshot on disk is not encrypted")
+	}
+
 	code, out, errOut = run("backup", "fw-tok")
 	if code != 0 {
 		t.Fatalf("second backup failed (%d): %s\n%s", code, out, errOut)
@@ -221,7 +283,6 @@ func TestEndToEndSetupBackupListHistory(t *testing.T) {
 		t.Fatalf("expected [UNCHANGED], got: %s", out)
 	}
 
-	// 6. Modify config on device, backup again, then run history --diff-latest
 	mu.Lock()
 	configBody = "#config-version=FGVM64-7.4.3\nconfig system global\n    set hostname \"fw-test-updated\"\nend\n"
 	mu.Unlock()
@@ -247,7 +308,28 @@ func TestEndToEndSetupBackupListHistory(t *testing.T) {
 		t.Fatalf("unexpected diff output:\n%s", out)
 	}
 
-	// 7. Remove device cleanly
+	exportPath := filepath.Join(t.TempDir(), "fw-tok-rev1.conf")
+	code, out, errOut = run("export", "fw-tok", "--rev", "1", "--out", exportPath)
+	if code != 0 {
+		t.Fatalf("export failed (%d): %s\n%s", code, out, errOut)
+	}
+	expData, err := os.ReadFile(exportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(expData), `set hostname "fw-test"`) {
+		t.Fatalf("unexpected exported content: %s", string(expData))
+	}
+
+	_ = store.DeleteVaultKEK()
+	code, out, errOut = run("decrypt", "fw-tok", "--rev", "2", "--out", "-")
+	if code != 0 {
+		t.Fatalf("decrypt via recovery prompt failed (%d): %s\n%s", code, out, errOut)
+	}
+	if !strings.Contains(out, `set hostname "fw-test-updated"`) {
+		t.Fatalf("unexpected decrypted stdout: %s", out)
+	}
+
 	code, out, errOut = run("setup", "--device", "fw-pw", "--remove")
 	if code != 0 {
 		t.Fatalf("remove failed (%d): %s\n%s", code, out, errOut)

@@ -32,9 +32,11 @@ func (a *App) runSetup(args []string) int {
 		insecureFlag   bool
 		scopeFlag      string
 		vdomFlag       string
-		storageDirFlag string
-		verifyFlag     bool
-		removeFlag     bool
+		storageDirFlag         string
+		verifyFlag             bool
+		removeFlag             bool
+		initEncryptionFlag     bool
+		recoveryPassphraseFlag string
 	)
 
 	fs.StringVar(&deviceFlag, "device", "", "Device alias (e.g. fw-hq)")
@@ -50,11 +52,14 @@ func (a *App) runSetup(args []string) int {
 	fs.StringVar(&storageDirFlag, "storage-dir", "", "Local directory for configuration backups")
 	fs.BoolVar(&verifyFlag, "verify", false, "Test read-only connectivity to FortiOS after saving")
 	fs.BoolVar(&removeFlag, "remove", false, "Remove device from inventory and delete stored credentials")
+	fs.BoolVar(&initEncryptionFlag, "init-encryption", false, "Initialize backup encryption and recovery passphrase")
+	fs.StringVar(&recoveryPassphraseFlag, "recovery-passphrase", "", "Custom recovery passphrase (auto-generated if omitted)")
 
 	valueFlags := map[string]bool{
 		"device": true, "host": true, "port": true, "auth-type": true,
 		"token": true, "username": true, "password": true,
 		"scope": true, "vdom": true, "storage-dir": true,
+		"recovery-passphrase": true,
 	}
 	if err := fs.Parse(normalizeFlagArgs(args, valueFlags)); err != nil {
 		return 1
@@ -75,9 +80,29 @@ func (a *App) runSetup(args []string) int {
 		cfg.StorageDir = absDir
 	}
 
+	if initEncryptionFlag {
+		genPass, encErr := initEncryption(cfg, a.Secrets, recoveryPassphraseFlag)
+		if encErr != nil {
+			fmt.Fprintf(a.Stderr, "Error initializing backup encryption: %v\n", encErr)
+			return 1
+		}
+		if err := config.Save(a.HomeDir, cfg); err != nil {
+			fmt.Fprintf(a.Stderr, "Error saving config: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(a.Stdout, "Initialized per-snapshot AES-256-GCM backup encryption.")
+		if genPass != "" {
+			fmt.Fprintf(a.Stdout, "Recovery passphrase (save this securely, shown once):\n  %s\n", genPass)
+		} else {
+			fmt.Fprintln(a.Stdout, "Recovery passphrase configured.")
+		}
+		if strings.TrimSpace(deviceFlag) == "" && fs.NArg() == 0 {
+			return 0
+		}
+	}
+
 	reader := bufio.NewReader(os.Stdin)
 
-	// Allow positional device name if --device omitted
 	if strings.TrimSpace(deviceFlag) == "" && fs.NArg() > 0 {
 		deviceFlag = fs.Arg(0)
 	}
@@ -113,7 +138,6 @@ func (a *App) runSetup(args []string) int {
 		fmt.Fprintf(a.Stdout, "Updating existing device %q (press Enter to keep current values).\n", deviceName)
 	}
 
-	// Host & Port
 	defaultHost := ""
 	defaultPort := 443
 	if exists {
@@ -141,7 +165,6 @@ func (a *App) runSetup(args []string) int {
 		}
 	}
 
-	// Auth Type
 	defaultAuth := config.AuthTypeToken
 	if exists && existing.AuthType != "" {
 		defaultAuth = existing.AuthType
@@ -155,7 +178,6 @@ func (a *App) runSetup(args []string) int {
 		return 1
 	}
 
-	// TLS Insecure
 	insecure := insecureFlag
 	if !insecureFlag && hostFlag == "" {
 		defInsecure := "n"
@@ -168,7 +190,6 @@ func (a *App) runSetup(args []string) int {
 		insecure = existing.Insecure
 	}
 
-	// Scope & VDOM
 	defaultScope := config.ScopeGlobal
 	defaultVDOM := ""
 	if exists {
@@ -198,7 +219,6 @@ func (a *App) runSetup(args []string) int {
 		}
 	}
 
-	// Credentials (stored strictly in Windows Credential Manager, never in config.json)
 	var username string
 	var secretValue string
 	switch authType {
@@ -287,6 +307,16 @@ func (a *App) runSetup(args []string) int {
 	}
 	cfg.UpsertDevice(dev)
 
+	var generatedRecovery string
+	if !isEncryptionConfigured(cfg, a.Secrets) {
+		genPass, encErr := initEncryption(cfg, a.Secrets, recoveryPassphraseFlag)
+		if encErr != nil {
+			fmt.Fprintf(a.Stderr, "Error initializing backup encryption: %v\n", encErr)
+			return 1
+		}
+		generatedRecovery = genPass
+	}
+
 	if err := os.MkdirAll(cfg.StorageDir, 0o700); err != nil {
 		fmt.Fprintf(a.Stderr, "Error creating backup storage directory %s: %v\n", cfg.StorageDir, err)
 		return 1
@@ -300,6 +330,9 @@ func (a *App) runSetup(args []string) int {
 	fmt.Fprintf(a.Stdout, "Inventory: %s\n", config.ConfigFilePath(a.HomeDir))
 	fmt.Fprintf(a.Stdout, "Backup root: %s\n", cfg.StorageDir)
 	fmt.Fprintf(a.Stdout, "Credentials: Windows Credential Manager (%s)\n", secrets.TargetName(dev.Name, dev.AuthType))
+	if generatedRecovery != "" {
+		fmt.Fprintf(a.Stdout, "\nInitialized backup encryption (per-snapshot AES-256-GCM).\nRecovery passphrase (save this securely, shown once):\n  %s\n", generatedRecovery)
+	}
 
 	if verifyFlag {
 		fmt.Fprintf(a.Stdout, "Verifying read-only connectivity to %s...\n", dev.BaseURL())
