@@ -341,6 +341,53 @@ func TestEndToEndSetupBackupListHistory(t *testing.T) {
 	if _, _, err := store.GetPassword("fw-pw"); err == nil {
 		t.Fatal("expected fw-pw password to be deleted")
 	}
+
+	newServerHome := t.TempDir()
+	newServerStore := newMemSecrets()
+	runNewServer := func(args ...string) (int, string, string) {
+		var outBuf, errBuf bytes.Buffer
+		app := &App{
+			HomeDir: newServerHome,
+			Stdout:  &outBuf,
+			Stderr:  &errBuf,
+			Secrets: newServerStore,
+			PromptSecret: func(prompt string) (string, error) {
+				if strings.Contains(prompt, "Recovery passphrase") {
+					return recoveryPass, nil
+				}
+				if strings.Contains(prompt, "API token") {
+					return "valid-token", nil
+				}
+				return "", nil
+			},
+			Version: "test",
+		}
+		return app.Run(args), outBuf.String(), errBuf.String()
+	}
+
+	code, out, errOut = runNewServer("migrate", "--from", homeDir)
+	if code != 0 {
+		t.Fatalf("migrate failed (%d): %s\n%s", code, out, errOut)
+	}
+	if !strings.Contains(out, "Restored vault encryption key") || !strings.Contains(out, "1 ready, 0 skipped") {
+		t.Fatalf("unexpected migrate output:\n%s", out)
+	}
+
+	code, out, errOut = runNewServer("export", "fw-tok", "--rev", "1", "--out", "-")
+	if code != 0 {
+		t.Fatalf("export after migrate failed (%d): %s\n%s", code, out, errOut)
+	}
+	if !strings.Contains(out, `set hostname "fw-test"`) {
+		t.Fatalf("unexpected exported content after migrate: %s", out)
+	}
+
+	code, out, errOut = runNewServer("backup", "fw-tok")
+	if code != 0 {
+		t.Fatalf("backup after migrate failed (%d): %s\n%s", code, out, errOut)
+	}
+	if !strings.Contains(out, "[UNCHANGED]") {
+		t.Fatalf("expected [UNCHANGED] after migrate backup, got: %s", out)
+	}
 	_ = fmt.Sprintf("done")
 }
 
