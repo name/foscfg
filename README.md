@@ -69,8 +69,11 @@ Run `backup` on its own to back up every device in your inventory, or target spe
 .\foscfg.exe backup fw-hq fw-branch
 ```
 
-### 4. Inspect Devices, History, and Diffs
+### 4. Inspect Devices, Status, History, and Diffs
 ```powershell
+# Show current configuration, storage path, and encryption status
+.\foscfg.exe status
+
 # List all configured devices (includes hostname, serial, FortiOS version, status, and latest backup)
 .\foscfg.exe list
 
