@@ -336,15 +336,35 @@ func (a *App) runSetup(args []string) int {
 
 	if verifyFlag {
 		fmt.Fprintf(a.Stdout, "Verifying read-only connectivity to %s...\n", dev.BaseURL())
-		if err := verifyDevice(a.Stdout, dev, a.Secrets); err != nil {
-			fmt.Fprintf(a.Stderr, "Verification failed: %v\n", err)
+		st, vErr := verifyDevice(a.Stdout, dev, a.Secrets)
+		if vErr != nil {
+			dev.LastError = vErr.Error()
+			cfg.UpsertDevice(dev)
+			_ = config.Save(a.HomeDir, cfg)
+			fmt.Fprintf(a.Stderr, "Verification failed: %v\n", vErr)
+			return 1
+		}
+		if st.Hostname != "" {
+			dev.Hostname = st.Hostname
+		}
+		if st.Serial != "" {
+			dev.Serial = st.Serial
+		}
+		if st.Version != "" {
+			dev.Version = st.Version
+		}
+		dev.LastSeenAt = time.Now().UTC().Format(time.RFC3339)
+		dev.LastError = ""
+		cfg.UpsertDevice(dev)
+		if err := config.Save(a.HomeDir, cfg); err != nil {
+			fmt.Fprintf(a.Stderr, "Error saving verified device metadata: %v\n", err)
 			return 1
 		}
 	}
 	return 0
 }
 
-func verifyDevice(out io.Writer, dev config.Device, store secrets.Store) error {
+func verifyDevice(out io.Writer, dev config.Device, store secrets.Store) (fortios.SystemStatus, error) {
 	opts := fortios.Options{
 		BaseURL:  dev.BaseURL(),
 		AuthType: dev.AuthType,
@@ -354,13 +374,13 @@ func verifyDevice(out io.Writer, dev config.Device, store secrets.Store) error {
 	if dev.AuthType == config.AuthTypeToken {
 		tok, err := store.GetToken(dev.Name)
 		if err != nil {
-			return err
+			return fortios.SystemStatus{}, err
 		}
 		opts.Token = tok
 	} else {
 		user, pass, err := store.GetPassword(dev.Name)
 		if err != nil {
-			return err
+			return fortios.SystemStatus{}, err
 		}
 		opts.Username = user
 		opts.Password = pass
@@ -368,7 +388,7 @@ func verifyDevice(out io.Writer, dev config.Device, store secrets.Store) error {
 
 	client, err := fortios.NewClient(opts)
 	if err != nil {
-		return err
+		return fortios.SystemStatus{}, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -376,10 +396,10 @@ func verifyDevice(out io.Writer, dev config.Device, store secrets.Store) error {
 
 	st, err := client.FetchStatus(ctx)
 	if err != nil {
-		return err
+		return fortios.SystemStatus{}, err
 	}
 	fmt.Fprintf(out, "Verified: hostname=%s serial=%s version=%s\n", st.Hostname, st.Serial, st.Version)
-	return nil
+	return st, nil
 }
 
 func promptLine(out io.Writer, reader *bufio.Reader, label, def string) string {

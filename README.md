@@ -71,8 +71,12 @@ Run `backup` on its own to back up every device in your inventory, or target spe
 
 ### 4. Inspect Devices, History, and Diffs
 ```powershell
-# List all configured devices and latest backup status
+# List all configured devices (includes hostname, serial, FortiOS version, status, and latest backup)
 .\foscfg.exe list
+
+# Export device inventory to CSV
+.\foscfg.exe list export
+.\foscfg.exe list export --out .\fortigates.csv
 
 # View saved revisions for a device
 .\foscfg.exe history fw-hq

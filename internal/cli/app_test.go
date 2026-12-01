@@ -299,6 +299,23 @@ func TestEndToEndSetupBackupListHistory(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "fw-tok") || !strings.Contains(out, "fw-pw") {
 		t.Fatalf("list failed (%d): %s\n%s", code, out, errOut)
 	}
+	if !strings.Contains(out, "fw-test") || !strings.Contains(out, "FGVM00000001") || !strings.Contains(out, "v7.4.3") {
+		t.Fatalf("expected hostname/serial/version in list output, got:\n%s", out)
+	}
+
+	csvPath := filepath.Join(t.TempDir(), "inventory.csv")
+	code, out, errOut = run("list", "export", "--out", csvPath)
+	if code != 0 {
+		t.Fatalf("list export failed (%d): %s\n%s", code, out, errOut)
+	}
+	csvBytes, err := os.ReadFile(csvPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csvStr := string(csvBytes)
+	if !strings.Contains(csvStr, "device,host,hostname,serial,version") || !strings.Contains(csvStr, "FGVM00000001") {
+		t.Fatalf("unexpected CSV export:\n%s", csvStr)
+	}
 
 	code, out, errOut = run("history", "fw-tok", "--diff-latest")
 	if code != 0 {
@@ -387,6 +404,19 @@ func TestEndToEndSetupBackupListHistory(t *testing.T) {
 	}
 	if !strings.Contains(out, "[UNCHANGED]") {
 		t.Fatalf("expected [UNCHANGED] after migrate backup, got: %s", out)
+	}
+
+	srv.Close()
+	code, _, _ = runNewServer("backup", "fw-tok")
+	if code == 0 {
+		t.Fatal("expected backup to fail when device is unreachable")
+	}
+	code, out, errOut = runNewServer("list")
+	if code != 0 {
+		t.Fatalf("list after unreachable backup failed (%d): %s\n%s", code, out, errOut)
+	}
+	if !strings.Contains(out, "FGVM00000001") || !strings.Contains(out, "error") {
+		t.Fatalf("expected preserved serial and error status in list after unreachable backup, got:\n%s", out)
 	}
 	_ = fmt.Sprintf("done")
 }

@@ -40,16 +40,21 @@ type AppConfig struct {
 }
 
 type Device struct {
-	Name      string `json:"name"`
-	Host      string `json:"host"`
-	Port      int    `json:"port"`
-	AuthType  string `json:"auth_type"`
-	Username  string `json:"username,omitempty"`
-	Insecure  bool   `json:"insecure,omitempty"`
-	Scope     string `json:"scope"`
-	VDOM      string `json:"vdom,omitempty"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	Name       string `json:"name"`
+	Host       string `json:"host"`
+	Port       int    `json:"port"`
+	AuthType   string `json:"auth_type"`
+	Username   string `json:"username,omitempty"`
+	Insecure   bool   `json:"insecure,omitempty"`
+	Scope      string `json:"scope"`
+	VDOM       string `json:"vdom,omitempty"`
+	Hostname   string `json:"hostname,omitempty"`
+	Serial     string `json:"serial,omitempty"`
+	Version    string `json:"version,omitempty"`
+	LastSeenAt string `json:"last_seen_at,omitempty"`
+	LastError  string `json:"last_error,omitempty"`
+	CreatedAt  string `json:"created_at"`
+	UpdatedAt  string `json:"updated_at"`
 }
 
 func ValidateDeviceName(name string) (string, error) {
@@ -201,6 +206,18 @@ func (c *AppConfig) UpsertDevice(d Device) {
 				d.CreatedAt = c.Devices[i].CreatedAt
 			} else {
 				d.CreatedAt = now
+			}
+			if d.Hostname == "" {
+				d.Hostname = c.Devices[i].Hostname
+			}
+			if d.Serial == "" {
+				d.Serial = c.Devices[i].Serial
+			}
+			if d.Version == "" {
+				d.Version = c.Devices[i].Version
+			}
+			if d.LastSeenAt == "" {
+				d.LastSeenAt = c.Devices[i].LastSeenAt
 			}
 			d.UpdatedAt = now
 			c.Devices[i] = d
