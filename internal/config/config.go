@@ -32,11 +32,37 @@ type EncryptionConfig struct {
 	InitializedAt      string `json:"initialized_at,omitempty"`
 }
 
+type ScheduleConfig struct {
+	Enabled          bool   `json:"enabled"`
+	TaskName         string `json:"task_name,omitempty"`
+	Time             string `json:"time,omitempty"`
+	RunWhenLoggedOff bool   `json:"run_when_logged_off,omitempty"`
+	Command          string `json:"command,omitempty"`
+	CreatedAt        string `json:"created_at,omitempty"`
+	LastRunAt        string `json:"last_run_at,omitempty"`
+	LastResult       string `json:"last_result,omitempty"`
+	LastError        string `json:"last_error,omitempty"`
+}
+
+type TeamsConfig struct {
+	Enabled        bool   `json:"enabled"`
+	WebhookHost    string `json:"webhook_host,omitempty"`
+	ConfiguredAt   string `json:"configured_at,omitempty"`
+	LastAlertAt    string `json:"last_alert_at,omitempty"`
+	LastAlertError string `json:"last_alert_error,omitempty"`
+}
+
+type NotificationsConfig struct {
+	Teams TeamsConfig `json:"teams,omitzero"`
+}
+
 type AppConfig struct {
-	Version    int              `json:"version"`
-	StorageDir string           `json:"storage_dir"`
-	Encryption EncryptionConfig `json:"encryption"`
-	Devices    []Device         `json:"devices"`
+	Version       int                 `json:"version"`
+	StorageDir    string              `json:"storage_dir"`
+	Encryption    EncryptionConfig    `json:"encryption"`
+	Schedule      ScheduleConfig      `json:"schedule,omitzero"`
+	Notifications NotificationsConfig `json:"notifications,omitzero"`
+	Devices       []Device            `json:"devices"`
 }
 
 type Device struct {

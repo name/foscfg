@@ -105,6 +105,19 @@ func (s *WindowsCredStore) DeleteVaultKEK() error {
 	return deleteGenericCred(VaultKEKTarget)
 }
 
+func (s *WindowsCredStore) SetTeamsWebhook(url string) error {
+	return writeGenericCred(TeamsWebhookTarget, "teams-webhook", url, "foscfg Microsoft Teams webhook URL")
+}
+
+func (s *WindowsCredStore) GetTeamsWebhook() (string, error) {
+	_, secret, err := readGenericCred(TeamsWebhookTarget)
+	return secret, err
+}
+
+func (s *WindowsCredStore) DeleteTeamsWebhook() error {
+	return deleteGenericCred(TeamsWebhookTarget)
+}
+
 func writeGenericCred(target, username, secret, comment string) error {
 	targetPtr, err := syscall.UTF16PtrFromString(target)
 	if err != nil {

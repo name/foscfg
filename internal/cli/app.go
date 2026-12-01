@@ -3,8 +3,13 @@ package cli
 import (
 	"fmt"
 	"io"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
+	"foscfg/internal/schedule"
 	"foscfg/internal/secrets"
 )
 
@@ -15,6 +20,23 @@ type App struct {
 	Secrets      secrets.Store
 	PromptSecret func(string) (string, error)
 	Version      string
+
+	Scheduler  schedule.Scheduler
+	HTTPClient *http.Client
+}
+
+func (a *App) scheduler() schedule.Scheduler {
+	if a.Scheduler != nil {
+		return a.Scheduler
+	}
+	return &schedule.Schtasks{Stdin: os.Stdin, Stdout: a.Stdout, Stderr: a.Stderr}
+}
+
+func (a *App) httpClient() *http.Client {
+	if a.HTTPClient != nil {
+		return a.HTTPClient
+	}
+	return &http.Client{Timeout: 15 * time.Second}
 }
 
 func (a *App) promptSecret(prompt string) (string, error) {
@@ -25,6 +47,28 @@ func (a *App) promptSecret(prompt string) (string, error) {
 }
 
 func (a *App) Run(args []string) int {
+	if len(args) == 0 {
+		a.printUsage()
+		return 1
+	}
+
+	for len(args) > 0 {
+		if strings.HasPrefix(args[0], "--home=") {
+			a.HomeDir = filepath.Clean(strings.TrimPrefix(args[0], "--home="))
+			args = args[1:]
+			continue
+		}
+		if args[0] == "--home" {
+			if len(args) < 2 || strings.TrimSpace(args[1]) == "" {
+				fmt.Fprintln(a.Stderr, "Error: --home requires a directory.")
+				return 1
+			}
+			a.HomeDir = filepath.Clean(args[1])
+			args = args[2:]
+			continue
+		}
+		break
+	}
 	if len(args) == 0 {
 		a.printUsage()
 		return 1
@@ -54,6 +98,10 @@ func (a *App) Run(args []string) int {
 		return a.runMigrate(rest)
 	case "status":
 		return a.runStatus(rest)
+	case "schedule":
+		return a.runSchedule(rest)
+	case "notify":
+		return a.runNotify(rest)
 	default:
 		fmt.Fprintf(a.Stderr, "Unknown command %q.\n\n", args[0])
 		a.printUsage()
@@ -65,7 +113,7 @@ func (a *App) printUsage() {
 	fmt.Fprint(a.Stdout, `foscfg - Local FortiOS configuration backup and history CLI (strictly read-only)
 
 Usage:
-  foscfg <command> [arguments] [flags]
+  foscfg [--home <dir>] <command> [arguments] [flags]
 
 Commands:
   setup      Add, update, or remove a FortiOS device and store credentials securely
@@ -74,7 +122,9 @@ Commands:
   history    Show saved configuration revisions and diffs for a device
   export     Decrypt and export a saved backup snapshot for a device (alias: decrypt)
   migrate    Restore vault key and device credentials on a new server (alias: recover)
-  status     Show current configuration, backup storage path, and encryption status
+  schedule   Create, run, or remove a daily backup task in Windows Task Scheduler
+  notify     Configure Microsoft Teams webhook alerts for backup failures
+  status     Show configuration, encryption, schedule, and alert status
   version    Print foscfg version
   help       Show this help message
 
@@ -87,6 +137,8 @@ Examples:
   foscfg list
   foscfg history fw-hq --diff-latest
   foscfg export fw-hq --rev 2 --out fw-hq.conf
+  foscfg schedule --at 02:00 --run-logged-off
+  foscfg notify teams --test
 
 Run "foscfg <command> --help" for command-specific flags.
 `)

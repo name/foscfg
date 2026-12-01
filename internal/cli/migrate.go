@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"foscfg/internal/config"
+	"foscfg/internal/notify"
 )
 
 func (a *App) runMigrate(args []string) int {
@@ -101,9 +102,30 @@ func (a *App) runMigrate(args []string) int {
 	fmt.Fprintf(a.Stdout, "Inventory saved to: %s\n", config.ConfigFilePath(a.HomeDir))
 	fmt.Fprintf(a.Stdout, "Backup root: %s\n", cfg.StorageDir)
 
+	if cfg.Schedule.Enabled {
+		fmt.Fprintf(a.Stdout, "Note: the scheduled task %q is not migrated; run \"foscfg schedule --at %s\" on this server to recreate it.\n", cfg.Schedule.TaskName, cfg.Schedule.Time)
+	}
+
 	if skipDevicesFlag || len(cfg.Devices) == 0 {
 		fmt.Fprintln(a.Stdout, "You can now run \"foscfg list\", \"foscfg history\", and \"foscfg export\".")
 		return 0
+	}
+
+	if cfg.Notifications.Teams.Enabled {
+		if existing, gErr := a.Secrets.GetTeamsWebhook(); gErr != nil || strings.TrimSpace(existing) == "" {
+			val, pErr := a.promptSecret(fmt.Sprintf("Teams webhook URL (%s) [Enter to skip]: ", cfg.Notifications.Teams.WebhookHost))
+			if pErr == nil && strings.TrimSpace(val) != "" {
+				if _, vErr := notify.ValidateWebhookURL(val); vErr != nil {
+					fmt.Fprintf(a.Stderr, "Warning: %v; run \"foscfg notify teams\" later.\n", vErr)
+				} else if sErr := a.Secrets.SetTeamsWebhook(strings.TrimSpace(val)); sErr != nil {
+					fmt.Fprintf(a.Stderr, "Warning: failed to store Teams webhook: %v\n", sErr)
+				} else {
+					fmt.Fprintln(a.Stdout, "Restored Microsoft Teams webhook.")
+				}
+			} else {
+				fmt.Fprintln(a.Stdout, "Skipped Teams webhook; run \"foscfg notify teams\" later to restore alerts.")
+			}
+		}
 	}
 
 	restored := 0

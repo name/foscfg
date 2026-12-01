@@ -9,6 +9,7 @@ import (
 
 	"foscfg/internal/config"
 	"foscfg/internal/fortios"
+	"foscfg/internal/notify"
 	"foscfg/internal/storage"
 )
 
@@ -30,16 +31,20 @@ func (a *App) runBackup(args []string) int {
 	fs.SetOutput(a.Stderr)
 
 	var (
-		allFlag     bool
-		forceFlag   bool
-		timeoutFlag time.Duration
-		deviceFlags multiStringFlag
+		allFlag       bool
+		forceFlag     bool
+		scheduledFlag bool
+		noNotifyFlag  bool
+		timeoutFlag   time.Duration
+		deviceFlags   multiStringFlag
 	)
 
 	fs.BoolVar(&allFlag, "all", false, "Back up all configured devices")
 	fs.BoolVar(&forceFlag, "force", false, "Save a new snapshot even if configuration hash is unchanged")
 	fs.DurationVar(&timeoutFlag, "timeout", 30*time.Second, "Per-device HTTP request timeout")
 	fs.Var(&deviceFlags, "device", "Target device name (repeatable or comma-separated)")
+	fs.BoolVar(&scheduledFlag, "scheduled", false, "Mark this as a scheduled run (used by the Task Scheduler task; result is shown in \"foscfg status\")")
+	fs.BoolVar(&noNotifyFlag, "no-notify", false, "Do not send a Microsoft Teams alert if this run fails")
 
 	valueFlags := map[string]bool{"timeout": true, "device": true}
 	if err := fs.Parse(normalizeFlagArgs(args, valueFlags)); err != nil {
@@ -52,15 +57,38 @@ func (a *App) runBackup(args []string) int {
 		return 1
 	}
 
-	if len(cfg.Devices) == 0 {
-		fmt.Fprintln(a.Stderr, "No devices configured. Run \"foscfg setup\" first.")
+	trigger := "manual"
+	if scheduledFlag {
+		trigger = "scheduled"
+	}
+	startedAt := time.Now()
+
+	abort := func(msg string) int {
+		fmt.Fprintln(a.Stderr, msg)
+		if scheduledFlag {
+			recordScheduledRun(cfg, msg)
+		}
+		if !noNotifyFlag {
+			a.notifyBackupFailure(cfg, notify.BackupFailure{
+				Trigger:  trigger,
+				Time:     startedAt,
+				Total:    len(cfg.Devices),
+				FatalErr: msg,
+			})
+		}
+		if scheduledFlag || cfg.Notifications.Teams.Enabled {
+			_ = config.Save(a.HomeDir, cfg)
+		}
 		return 1
+	}
+
+	if len(cfg.Devices) == 0 {
+		return abort("No devices configured. Run \"foscfg setup\" first.")
 	}
 
 	kek, err := loadVaultKEK(cfg, a.Secrets, "")
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "Error: %v\n", err)
-		return 1
+		return abort(fmt.Sprintf("Error: %v", err))
 	}
 
 	var targets []config.Device
@@ -80,18 +108,17 @@ func (a *App) runBackup(args []string) int {
 			seen[norm] = true
 			dev, ok := cfg.FindDevice(norm)
 			if !ok {
-				fmt.Fprintf(a.Stderr, "Error: device %q not found in inventory.\n", name)
-				return 1
+				return abort(fmt.Sprintf("Error: device %q not found in inventory.", name))
 			}
 			targets = append(targets, *dev)
 		}
 	}
 
-	failures := 0
+	var failed []notify.DeviceFailure
 	for _, dev := range targets {
 		updatedDev, err := a.backupOne(dev, cfg.StorageDir, kek, forceFlag, timeoutFlag)
 		if err != nil {
-			failures++
+			failed = append(failed, notify.DeviceFailure{Device: dev.Name, URL: dev.BaseURL(), Error: err.Error()})
 			updatedDev.LastError = err.Error()
 			fmt.Fprintf(a.Stderr, "[FAILED] %s (%s): %v\n", dev.Name, dev.BaseURL(), err)
 		} else {
@@ -99,10 +126,26 @@ func (a *App) runBackup(args []string) int {
 		}
 		cfg.UpsertDevice(updatedDev)
 	}
+
+	summary := ""
+	if len(failed) > 0 {
+		summary = fmt.Sprintf("Completed with %d/%d failure(s).", len(failed), len(targets))
+		fmt.Fprintln(a.Stderr, summary)
+		if !noNotifyFlag {
+			a.notifyBackupFailure(cfg, notify.BackupFailure{
+				Trigger:  trigger,
+				Time:     startedAt,
+				Total:    len(targets),
+				Failures: failed,
+			})
+		}
+	}
+	if scheduledFlag {
+		recordScheduledRun(cfg, summary)
+	}
 	_ = config.Save(a.HomeDir, cfg)
 
-	if failures > 0 {
-		fmt.Fprintf(a.Stderr, "Completed with %d/%d failure(s).\n", failures, len(targets))
+	if len(failed) > 0 {
 		return 1
 	}
 	return 0
