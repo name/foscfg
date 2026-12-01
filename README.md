@@ -5,7 +5,7 @@ Local FortiOS configuration backup and history CLI for Windows (`powershell.exe`
 ## Key Principles
 - **Windows-native single executable (`foscfg.exe`)**: Zero runtime dependencies, clean exit codes (`0` on success, non-zero on failure).
 - **Strictly read-only on FortiOS targets**: Only uses read-only monitor endpoints (`GET /api/v2/monitor/system/config/backup` and `GET /api/v2/monitor/system/status`), plus `/logincheck` and `/logout` when using session-based username/password authentication. Never pushes config changes, creates API users, reboots, or alters device state.
-- **Secure credential storage**: Stores API tokens, admin passwords, and your local vault encryption key in **Windows Credential Manager** (`advapi32.dll`). Secrets are never written to `config.json`.
+- **Secure credential storage**: Stores API tokens, admin passwords, your local vault encryption key, and the Microsoft Teams webhook URL in **Windows Credential Manager** (`advapi32.dll`). Secrets are never written to `config.json`.
 - **Mandatory backup encryption**: Every backup is encrypted on disk with its own unique key, and backups cannot be taken until encryption and a recovery passphrase are configured.
 
 ## How Backup Encryption Works
@@ -71,8 +71,9 @@ Run `backup` on its own to back up every device in your inventory, or target spe
 
 ### 4. Inspect Devices, Status, History, and Diffs
 ```powershell
-# Show current configuration, storage path, and encryption status
+# Show current configuration, storage path, encryption, schedule, and Teams alert status
 .\foscfg.exe status
+.\foscfg.exe status --json
 
 # List all configured devices (includes hostname, serial, FortiOS version, status, and latest backup)
 .\foscfg.exe list
@@ -102,6 +103,71 @@ Export any revision back to a plaintext `.conf` file for restoring into FortiOS:
 .\foscfg.exe decrypt fw-hq --rev 2 --out .\fw-hq-rev2.conf --recover
 ```
 
+### 6. Schedule a Daily Backup
+`schedule` registers a daily Windows Task Scheduler task that runs `foscfg backup --scheduled` as **your Windows user** (required so the task can read your secrets from Windows Credential Manager):
+
+```powershell
+# Daily at 02:00 local time, only while you are logged on
+.\foscfg.exe schedule --at 02:00
+
+# Recommended on servers: run whether or not you are logged on.
+# schtasks.exe prompts for your Windows password itself; foscfg never sees or stores it.
+.\foscfg.exe schedule --at 02:00 --run-logged-off
+
+# Trigger the task immediately to test it, then check the result
+.\foscfg.exe schedule --run-now
+.\foscfg.exe status
+
+# Remove the task
+.\foscfg.exe schedule --remove
+```
+
+| Flag | Description |
+|------|-------------|
+| `--at HH:MM` | Daily run time, 24-hour local time (default `02:00`) |
+| `--run-logged-off` | Run whether or not the user is logged on (stores the Windows password in Task Scheduler) |
+| `--task-name NAME` | Task Scheduler task name (default `foscfg Daily Backup`) |
+| `--run-now` | Start the scheduled task now |
+| `--remove` | Delete the scheduled task |
+
+The task runs missed backups as soon as the machine is available, never runs two instances at once, and is stopped after 2 hours. It passes `--home <dir>` so it uses the same data folder you configured it from. If you move `foscfg.exe`, run `schedule` again.
+
+### 7. Microsoft Teams Failure Alerts
+foscfg can post an Adaptive Card to a Teams channel whenever a backup run fails (any device failing, or the run aborting, for example if the vault key is missing). Create a webhook in Teams with **Workflows → "Post to a channel when a webhook request is received"** (legacy Incoming Webhook connector URLs also work), then:
+
+```powershell
+# Prompts securely for the webhook URL and stores it in Windows Credential Manager
+.\foscfg.exe notify teams
+
+# Send a test message
+.\foscfg.exe notify teams --test
+
+# Remove the webhook and disable alerts
+.\foscfg.exe notify teams --remove
+
+# Skip the alert for a single run
+.\foscfg.exe backup --no-notify
+```
+
+### Status Reference
+`status` reports the schedule and Teams alert state alongside encryption and device health:
+
+| Schedule state | Meaning |
+|----------------|---------|
+| `not configured` | No scheduled task has been set up |
+| `configured` | Task exists and the last run succeeded (or has not run yet) |
+| `erroring` | Last scheduled backup or task run failed, or no run in the last 36 hours |
+| `disabled` | Task is disabled in Task Scheduler |
+| `missing` | Config says a task exists but it is not in Task Scheduler (e.g. after `migrate`) |
+| `unknown` | Task Scheduler could not be queried |
+
+| Teams alert state | Meaning |
+|-------------------|---------|
+| `not configured` | No webhook set |
+| `configured` | Webhook set and the last alert (if any) was delivered |
+| `erroring` | The last alert could not be delivered |
+| `missing` | Webhook URL is not in this user's Windows Credential Manager |
+
 ## Migrating to a New Server (DR / Server Move)
 
 Because Windows Credential Manager entries stay on the old machine, migrating `foscfg` to a new server takes two steps:
@@ -120,7 +186,7 @@ Because Windows Credential Manager entries stay on the old machine, migrating `f
 .\foscfg.exe migrate --from D:\old-foscfg --skip-devices
 ```
 
-`migrate` prompts securely for your recovery passphrase, restores the vault key into the new server's Windows Credential Manager, and optionally prompts for each device's API token/password so `foscfg backup` can resume immediately.
+`migrate` prompts securely for your recovery passphrase, restores the vault key into the new server's Windows Credential Manager, and optionally prompts for each device's API token/password and the Teams webhook URL so `foscfg backup` can resume immediately. Scheduled tasks are not migrated: run `foscfg schedule` on the new server.
 
 ## Local Storage Layout
 
@@ -128,7 +194,7 @@ By default, `foscfg` stores its configuration and encrypted backups under `%LOCA
 
 ```text
 %LOCALAPPDATA%\foscfg\
-├── config.json                  # Device inventory, encryption metadata & storage_dir (no secrets)
+├── config.json                  # Devices, encryption, schedule & alert metadata, storage_dir (no secrets)
 └── backups\
     └── <device>\
         ├── index.json           # Revision metadata, timestamps, SHA-256 hashes & wrapped DEKs

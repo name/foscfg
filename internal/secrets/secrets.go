@@ -27,9 +27,16 @@ type Store interface {
 	SetVaultKEK(kekB64 string) error
 	GetVaultKEK() (string, error)
 	DeleteVaultKEK() error
+
+	SetTeamsWebhook(url string) error
+	GetTeamsWebhook() (string, error)
+	DeleteTeamsWebhook() error
 }
 
-const VaultKEKTarget = "foscfg:_vault:kek"
+const (
+	VaultKEKTarget     = "foscfg:_vault:kek"
+	TeamsWebhookTarget = "foscfg:_notify:teams-webhook"
+)
 
 func TargetName(device, kind string) string {
 	return fmt.Sprintf("foscfg:%s:%s", strings.ToLower(strings.TrimSpace(device)), kind)
