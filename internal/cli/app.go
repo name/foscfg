@@ -52,6 +52,8 @@ func (a *App) Run(args []string) int {
 		return a.runExport(rest)
 	case "migrate", "recover":
 		return a.runMigrate(rest)
+	case "status":
+		return a.runStatus(rest)
 	default:
 		fmt.Fprintf(a.Stderr, "Unknown command %q.\n\n", args[0])
 		a.printUsage()
@@ -72,6 +74,7 @@ Commands:
   history    Show saved configuration revisions and diffs for a device
   export     Decrypt and export a saved backup snapshot for a device (alias: decrypt)
   migrate    Restore vault key and device credentials on a new server (alias: recover)
+  status     Show current configuration, backup storage path, and encryption status
   version    Print foscfg version
   help       Show this help message
 

@@ -77,6 +77,10 @@ func (a *App) runSetup(args []string) int {
 			fmt.Fprintf(a.Stderr, "Invalid storage-dir: %v\n", absErr)
 			return 1
 		}
+		if (cfg.Encryption.Enabled || len(cfg.Devices) > 0) && !strings.EqualFold(filepath.Clean(absDir), filepath.Clean(cfg.StorageDir)) {
+			fmt.Fprintf(a.Stderr, "Error: foscfg is already configured to use storage directory %q; cannot switch to %q (run \"foscfg status\" to inspect current configuration).\n", cfg.StorageDir, absDir)
+			return 1
+		}
 		cfg.StorageDir = absDir
 	}
 
