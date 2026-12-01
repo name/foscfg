@@ -109,7 +109,7 @@ func (a *App) runSetup(args []string) int {
 		}
 	}
 
-	reader := bufio.NewReader(os.Stdin)
+	reader := secrets.Stdin
 
 	if strings.TrimSpace(deviceFlag) == "" && fs.NArg() > 0 {
 		deviceFlag = fs.Arg(0)
@@ -120,8 +120,12 @@ func (a *App) runSetup(args []string) int {
 
 	deviceName, err := config.ValidateDeviceName(deviceFlag)
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "Error: %v\n", err)
-		return 1
+		legacy, found := cfg.FindDevice(deviceFlag)
+		if !removeFlag || !found {
+			fmt.Fprintf(a.Stderr, "Error: %v\n", err)
+			return 1
+		}
+		deviceName = legacy.Name
 	}
 
 	if removeFlag {
@@ -235,14 +239,14 @@ func (a *App) runSetup(args []string) int {
 		if secretValue == "" {
 			if exists && existing.AuthType == config.AuthTypeToken {
 				prompt := "FortiOS API token (leave blank to keep existing)"
-				entered, pErr := secrets.ReadSecretPrompt(prompt + ": ")
+				entered, pErr := a.promptSecret(prompt + ": ")
 				if pErr != nil {
 					fmt.Fprintf(a.Stderr, "Error reading token: %v\n", pErr)
 					return 1
 				}
 				secretValue = strings.TrimSpace(entered)
 			} else {
-				entered, pErr := secrets.ReadSecretPrompt("FortiOS API token: ")
+				entered, pErr := a.promptSecret("FortiOS API token: ")
 				if pErr != nil {
 					fmt.Fprintf(a.Stderr, "Error reading token: %v\n", pErr)
 					return 1
@@ -282,7 +286,7 @@ func (a *App) runSetup(args []string) int {
 			if exists && existing.AuthType == config.AuthTypePassword {
 				prompt = "FortiOS admin password (leave blank to keep existing)"
 			}
-			entered, pErr := secrets.ReadSecretPrompt(prompt + ": ")
+			entered, pErr := a.promptSecret(prompt + ": ")
 			if pErr != nil {
 				fmt.Fprintf(a.Stderr, "Error reading password: %v\n", pErr)
 				return 1
@@ -316,7 +320,11 @@ func (a *App) runSetup(args []string) int {
 	cfg.UpsertDevice(dev)
 
 	var generatedRecovery string
-	if !isEncryptionConfigured(cfg, a.Secrets) {
+	if cfg.Encryption.Enabled && !isEncryptionConfigured(cfg, a.Secrets) {
+		fmt.Fprintln(a.Stderr, "Error: backup encryption is already initialized, but the vault key is missing from Windows Credential Manager for this user. Run \"foscfg migrate\" with your recovery passphrase to restore it; re-initializing would make existing backups unreadable.")
+		return 1
+	}
+	if !cfg.Encryption.Enabled {
 		genPass, encErr := initEncryption(cfg, a.Secrets, recoveryPassphraseFlag)
 		if encErr != nil {
 			fmt.Fprintf(a.Stderr, "Error initializing backup encryption: %v\n", encErr)

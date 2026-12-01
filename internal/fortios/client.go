@@ -1,6 +1,7 @@
 package fortios
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -13,6 +14,10 @@ import (
 	"strings"
 	"time"
 )
+
+const MaxResponseBytes = 256 << 20
+
+const configBackupHeader = "#config-version="
 
 type SystemStatus struct {
 	Hostname string `json:"hostname"`
@@ -155,9 +160,12 @@ func (c *Client) doReadOnlyGET(ctx context.Context, path string) ([]byte, int, e
 		return nil, 0, err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes+1))
 	if err != nil {
 		return nil, resp.StatusCode, fmt.Errorf("read response: %w", err)
+	}
+	if len(data) > MaxResponseBytes {
+		return nil, resp.StatusCode, fmt.Errorf("response from %s exceeds %d MiB limit", path, MaxResponseBytes>>20)
 	}
 	return data, resp.StatusCode, nil
 }
@@ -213,6 +221,9 @@ func (c *Client) DownloadBackup(ctx context.Context, scope, vdom string) ([]byte
 	}
 	if len(data) == 0 {
 		return nil, errors.New("received empty configuration backup from device")
+	}
+	if !bytes.HasPrefix(bytes.TrimLeft(data, "\ufeff \t\r\n"), []byte(configBackupHeader)) {
+		return nil, fmt.Errorf("device returned a response that is not a FortiOS configuration backup (missing %q header); not saving it", configBackupHeader)
 	}
 	return data, nil
 }

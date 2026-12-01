@@ -1,12 +1,16 @@
 package secrets
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 )
 
 var ErrNotFound = errors.New("credential not found")
+
+var Stdin = bufio.NewReader(os.Stdin)
 
 type Credential struct {
 	Username string

@@ -20,7 +20,10 @@ const (
 	ScopeVDOM        = "vdom"
 )
 
-var validDeviceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
+var (
+	validDeviceName       = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9_-])?$`)
+	reservedWindowsDevice = regexp.MustCompile(`^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)`)
+)
 
 type EncryptionConfig struct {
 	Enabled            bool   `json:"enabled"`
@@ -86,7 +89,10 @@ type Device struct {
 func ValidateDeviceName(name string) (string, error) {
 	norm := strings.ToLower(strings.TrimSpace(name))
 	if !validDeviceName.MatchString(norm) {
-		return "", fmt.Errorf("invalid device name %q: use 1-64 characters from [a-zA-Z0-9._-], starting with alphanumeric", name)
+		return "", fmt.Errorf("invalid device name %q: use 1-64 characters from [a-zA-Z0-9._-], starting with alphanumeric and not ending with '.'", name)
+	}
+	if reservedWindowsDevice.MatchString(norm) {
+		return "", fmt.Errorf("invalid device name %q: %q is a reserved Windows device name", name, strings.SplitN(norm, ".", 2)[0])
 	}
 	return norm, nil
 }
