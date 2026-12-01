@@ -21,6 +21,7 @@ type memSecrets struct {
 	tokens   map[string]string
 	passes   map[string]secrets.Credential
 	vaultKEK string
+	webhook  string
 }
 
 func newMemSecrets() *memSecrets {
@@ -104,6 +105,29 @@ func (m *memSecrets) DeleteVaultKEK() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.vaultKEK = ""
+	return nil
+}
+
+func (m *memSecrets) SetTeamsWebhook(u string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.webhook = u
+	return nil
+}
+
+func (m *memSecrets) GetTeamsWebhook() (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.webhook == "" {
+		return "", secrets.ErrNotFound
+	}
+	return m.webhook, nil
+}
+
+func (m *memSecrets) DeleteTeamsWebhook() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.webhook = ""
 	return nil
 }
 
