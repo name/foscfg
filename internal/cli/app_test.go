@@ -278,8 +278,8 @@ func TestEndToEndSetupBackupListHistory(t *testing.T) {
 	if !strings.Contains(out, "fw-tok") || !strings.Contains(out, "fw-pw") || !strings.Contains(out, "[SAVED]") {
 		t.Fatalf("expected [SAVED] for both devices, got: %s", out)
 	}
-	if !strings.Contains(out, ".conf.enc") {
-		t.Fatalf("expected encrypted .conf.enc filename, got: %s", out)
+	if !strings.Contains(out, "-v7.4.3.conf.enc") || !strings.Contains(out, "ver=v7.4.3") {
+		t.Fatalf("expected firmware version in filename and log, got: %s", out)
 	}
 	mu.Lock()
 	if !loggedOut {
@@ -346,18 +346,22 @@ func TestEndToEndSetupBackupListHistory(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("history --diff-latest failed (%d): %s\n%s", code, out, errOut)
 	}
-	if !strings.Contains(out, `-     set hostname "fw-test"`) || !strings.Contains(out, `+     set hostname "fw-test-updated"`) {
+	if !strings.Contains(out, `-     set hostname "fw-test"`) || !strings.Contains(out, `+     set hostname "fw-test-updated"`) || !strings.Contains(out, "v7.4.3") {
 		t.Fatalf("unexpected diff output:\n%s", out)
 	}
 
-	exportPath := filepath.Join(t.TempDir(), "fw-tok-rev1.conf")
-	code, out, errOut = run("export", "fw-tok", "--rev", "1", "--out", exportPath)
+	origWD, _ := os.Getwd()
+	exportDir := t.TempDir()
+	_ = os.Chdir(exportDir)
+	code, out, errOut = run("export", "fw-tok", "--rev", "1")
+	_ = os.Chdir(origWD)
 	if code != 0 {
-		t.Fatalf("export failed (%d): %s\n%s", code, out, errOut)
+		t.Fatalf("export default filename failed (%d): %s\n%s", code, out, errOut)
 	}
-	expData, err := os.ReadFile(exportPath)
+	expectedDefaultExport := filepath.Join(exportDir, "fw-tok-rev1-v7.4.3.conf")
+	expData, err := os.ReadFile(expectedDefaultExport)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("expected default export file %s: %v", expectedDefaultExport, err)
 	}
 	if !strings.Contains(string(expData), `set hostname "fw-test"`) {
 		t.Fatalf("unexpected exported content: %s", string(expData))
