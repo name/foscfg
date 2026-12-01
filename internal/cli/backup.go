@@ -89,11 +89,17 @@ func (a *App) runBackup(args []string) int {
 
 	failures := 0
 	for _, dev := range targets {
-		if err := a.backupOne(dev, cfg.StorageDir, kek, forceFlag, timeoutFlag); err != nil {
+		updatedDev, err := a.backupOne(dev, cfg.StorageDir, kek, forceFlag, timeoutFlag)
+		if err != nil {
 			failures++
+			updatedDev.LastError = err.Error()
 			fmt.Fprintf(a.Stderr, "[FAILED] %s (%s): %v\n", dev.Name, dev.BaseURL(), err)
+		} else {
+			updatedDev.LastError = ""
 		}
+		cfg.UpsertDevice(updatedDev)
 	}
+	_ = config.Save(a.HomeDir, cfg)
 
 	if failures > 0 {
 		fmt.Fprintf(a.Stderr, "Completed with %d/%d failure(s).\n", failures, len(targets))
@@ -102,7 +108,7 @@ func (a *App) runBackup(args []string) int {
 	return 0
 }
 
-func (a *App) backupOne(dev config.Device, storageDir string, kek []byte, force bool, timeout time.Duration) error {
+func (a *App) backupOne(dev config.Device, storageDir string, kek []byte, force bool, timeout time.Duration) (config.Device, error) {
 	opts := fortios.Options{
 		BaseURL:  dev.BaseURL(),
 		AuthType: dev.AuthType,
@@ -112,13 +118,13 @@ func (a *App) backupOne(dev config.Device, storageDir string, kek []byte, force 
 	if dev.AuthType == config.AuthTypeToken {
 		tok, err := a.Secrets.GetToken(dev.Name)
 		if err != nil {
-			return fmt.Errorf("read API token from Windows Credential Manager: %w", err)
+			return dev, fmt.Errorf("read API token from Windows Credential Manager: %w", err)
 		}
 		opts.Token = tok
 	} else {
 		user, pass, err := a.Secrets.GetPassword(dev.Name)
 		if err != nil {
-			return fmt.Errorf("read password from Windows Credential Manager: %w", err)
+			return dev, fmt.Errorf("read password from Windows Credential Manager: %w", err)
 		}
 		opts.Username = user
 		opts.Password = pass
@@ -126,7 +132,7 @@ func (a *App) backupOne(dev config.Device, storageDir string, kek []byte, force 
 
 	client, err := fortios.NewClient(opts)
 	if err != nil {
-		return err
+		return dev, err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -137,16 +143,28 @@ func (a *App) backupOne(dev config.Device, storageDir string, kek []byte, force 
 		_ = client.Close(logoutCtx)
 	}()
 
-	st, _ := client.FetchStatus(ctx)
+	st, stErr := client.FetchStatus(ctx)
+	if stErr == nil {
+		if st.Hostname != "" {
+			dev.Hostname = st.Hostname
+		}
+		if st.Serial != "" {
+			dev.Serial = st.Serial
+		}
+		if st.Version != "" {
+			dev.Version = st.Version
+		}
+	}
 
 	rawCfg, err := client.DownloadBackup(ctx, dev.Scope, dev.VDOM)
 	if err != nil {
-		return err
+		return dev, err
 	}
+	dev.LastSeenAt = time.Now().UTC().Format(time.RFC3339)
 
 	meta, changed, err := storage.SaveSnapshot(storageDir, dev.Name, rawCfg, kek, st.Hostname, st.Serial, st.Version, force)
 	if err != nil {
-		return err
+		return dev, err
 	}
 
 	shortHash := meta.SHA256
@@ -160,5 +178,5 @@ func (a *App) backupOne(dev config.Device, storageDir string, kek []byte, force 
 		fmt.Fprintf(a.Stdout, "[UNCHANGED] %s  rev=%d  sha256=%s (matches latest)\n",
 			dev.Name, meta.Revision, shortHash)
 	}
-	return nil
+	return dev, nil
 }
