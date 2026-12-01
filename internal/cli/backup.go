@@ -130,9 +130,15 @@ func (a *App) runBackup(args []string) int {
 		}
 	}
 
+	var retention *storage.RetentionPolicy
+	if !cfg.Retention.Disabled {
+		daily, monthly := cfg.Retention.Effective()
+		retention = &storage.RetentionPolicy{KeepDaily: daily, KeepMonthly: monthly}
+	}
+
 	var failed []notify.DeviceFailure
 	for _, dev := range targets {
-		updatedDev, err := a.backupOne(dev, cfg.StorageDir, kek, forceFlag, timeoutFlag)
+		updatedDev, err := a.backupOne(dev, cfg.StorageDir, kek, forceFlag, timeoutFlag, retention)
 		if err != nil {
 			failed = append(failed, notify.DeviceFailure{Device: dev.Name, URL: dev.BaseURL(), Error: err.Error()})
 			updatedDev.LastError = err.Error()
@@ -167,7 +173,7 @@ func (a *App) runBackup(args []string) int {
 	return 0
 }
 
-func (a *App) backupOne(dev config.Device, storageDir string, kek []byte, force bool, timeout time.Duration) (config.Device, error) {
+func (a *App) backupOne(dev config.Device, storageDir string, kek []byte, force bool, timeout time.Duration, retention *storage.RetentionPolicy) (config.Device, error) {
 	opts := fortios.Options{
 		BaseURL:  dev.BaseURL(),
 		AuthType: dev.AuthType,
@@ -240,6 +246,15 @@ func (a *App) backupOne(dev config.Device, storageDir string, kek []byte, force 
 	} else {
 		fmt.Fprintf(a.Stdout, "[UNCHANGED] %s  rev=%d  ver=%s  sha256=%s (matches latest)\n",
 			dev.Name, meta.Revision, verLabel, shortHash)
+	}
+	if retention != nil {
+		pruned, pruneErr := storage.PruneSnapshots(storageDir, dev.Name, *retention, time.Local, false)
+		if len(pruned) > 0 {
+			fmt.Fprintf(a.Stdout, "[PRUNED]    %s  removed %d snapshot(s): %s\n", dev.Name, len(pruned), formatRevisions(pruned))
+		}
+		if pruneErr != nil {
+			fmt.Fprintf(a.Stderr, "Warning: retention cleanup for %s failed: %v\n", dev.Name, pruneErr)
+		}
 	}
 	return dev, nil
 }

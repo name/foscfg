@@ -18,6 +18,9 @@ const (
 	AuthTypePassword = "password"
 	ScopeGlobal      = "global"
 	ScopeVDOM        = "vdom"
+
+	DefaultKeepDaily   = 90
+	DefaultKeepMonthly = 12
 )
 
 var (
@@ -33,6 +36,24 @@ type EncryptionConfig struct {
 	WrappedRecoveryKEK string `json:"wrapped_recovery_kek,omitempty"`
 	RecoveryNonce      string `json:"recovery_nonce,omitempty"`
 	InitializedAt      string `json:"initialized_at,omitempty"`
+	RecoveryRotatedAt  string `json:"recovery_rotated_at,omitempty"`
+}
+
+type RetentionConfig struct {
+	Disabled    bool `json:"disabled,omitempty"`
+	KeepDaily   int  `json:"keep_daily,omitempty"`
+	KeepMonthly int  `json:"keep_monthly,omitempty"`
+}
+
+func (r RetentionConfig) Effective() (daily, monthly int) {
+	daily, monthly = r.KeepDaily, r.KeepMonthly
+	if daily <= 0 {
+		daily = DefaultKeepDaily
+	}
+	if monthly <= 0 {
+		monthly = DefaultKeepMonthly
+	}
+	return daily, monthly
 }
 
 type ScheduleConfig struct {
@@ -63,6 +84,7 @@ type AppConfig struct {
 	Version       int                 `json:"version"`
 	StorageDir    string              `json:"storage_dir"`
 	Encryption    EncryptionConfig    `json:"encryption"`
+	Retention     RetentionConfig     `json:"retention,omitzero"`
 	Schedule      ScheduleConfig      `json:"schedule,omitzero"`
 	Notifications NotificationsConfig `json:"notifications,omitzero"`
 	Devices       []Device            `json:"devices"`

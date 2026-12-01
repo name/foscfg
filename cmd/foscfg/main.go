@@ -9,7 +9,7 @@ import (
 	"foscfg/internal/secrets"
 )
 
-var version = "0.5.0"
+var version = "0.6.0"
 
 func main() {
 	homeDir, err := config.DefaultHomeDir()
