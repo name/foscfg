@@ -92,7 +92,7 @@ Run `backup` on its own to back up every device in your inventory, or target spe
 Export any revision back to a plaintext `.conf` file for restoring into FortiOS:
 
 ```powershell
-# Export the latest revision to fw-hq-rev<N>.conf
+# Export the latest revision to fw-hq-rev<N>-<version>.conf
 .\foscfg.exe export fw-hq
 
 # Export a specific revision to a custom path
@@ -133,5 +133,5 @@ By default, `foscfg` stores its configuration and encrypted backups under `%LOCA
     └── <device>\
         ├── index.json           # Revision metadata, timestamps, SHA-256 hashes & wrapped DEKs
         └── snapshots\
-            └── 2026-11-30T23-25-00Z.conf.enc
+            └── 2026-11-30T23-25-00Z-v7.4.13.conf.enc
 ```

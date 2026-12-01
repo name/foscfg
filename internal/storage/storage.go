@@ -132,11 +132,16 @@ func SaveSnapshot(storageDir, device string, content, kek []byte, hostname, seri
 		rev = idx.Snapshots[len(idx.Snapshots)-1].Revision + 1
 	}
 
-	filename := now.Format("2006-01-02T15-04-05Z") + ".conf.enc"
-	fullPath := filepath.Join(snapDir, filename)
+	filename := now.Format("2006-01-02T15-04-05Z")
+	if safeVer := sanitizeFilenamePart(version); safeVer != "" {
+		filename += "-" + safeVer
+	}
+	fullPath := filepath.Join(snapDir, filename+".conf.enc")
 	if _, statErr := os.Stat(fullPath); statErr == nil {
-		filename = fmt.Sprintf("%s-r%d.conf.enc", now.Format("2006-01-02T15-04-05Z"), rev)
+		filename = fmt.Sprintf("%s-r%d.conf.enc", filename, rev)
 		fullPath = filepath.Join(snapDir, filename)
+	} else {
+		filename += ".conf.enc"
 	}
 
 	if err := os.WriteFile(fullPath, ciphertext, 0o600); err != nil {
@@ -207,8 +212,16 @@ func DiffSnapshots(storageDir, device string, revA, revB int, kek []byte) (strin
 	diffLines := unifiedLikeDiff(linesA, linesB, 3)
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("--- rev %d (%s, %s)\n", metaA.Revision, metaA.Timestamp, metaA.Filename))
-	sb.WriteString(fmt.Sprintf("+++ rev %d (%s, %s)\n", metaB.Revision, metaB.Timestamp, metaB.Filename))
+	verA := metaA.Version
+	if verA == "" {
+		verA = "-"
+	}
+	verB := metaB.Version
+	if verB == "" {
+		verB = "-"
+	}
+	sb.WriteString(fmt.Sprintf("--- rev %d (%s, %s, %s)\n", metaA.Revision, metaA.Timestamp, verA, metaA.Filename))
+	sb.WriteString(fmt.Sprintf("+++ rev %d (%s, %s, %s)\n", metaB.Revision, metaB.Timestamp, verB, metaB.Filename))
 	if len(diffLines) == 0 {
 		sb.WriteString("(no differences)\n")
 		return sb.String(), nil
@@ -218,6 +231,23 @@ func DiffSnapshots(storageDir, device string, revA, revB int, kek []byte) (strin
 		sb.WriteByte('\n')
 	}
 	return sb.String(), nil
+}
+
+func sanitizeFilenamePart(s string) string {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range trimmed {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-':
+			b.WriteRune(r)
+		case r == ' ':
+			b.WriteByte('-')
+		}
+	}
+	return strings.Trim(b.String(), ".-_")
 }
 
 func splitLines(s string) []string {

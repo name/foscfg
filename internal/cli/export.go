@@ -93,13 +93,21 @@ func (a *App) runExport(args []string) int {
 
 	outPath := strings.TrimSpace(outFlag)
 	if outPath == "" {
-		outPath = fmt.Sprintf("%s-rev%d.conf", deviceName, meta.Revision)
+		if meta.Version != "" {
+			outPath = fmt.Sprintf("%s-rev%d-%s.conf", deviceName, meta.Revision, meta.Version)
+		} else {
+			outPath = fmt.Sprintf("%s-rev%d.conf", deviceName, meta.Revision)
+		}
 	}
 	if err := os.WriteFile(outPath, []byte(plaintext), 0o600); err != nil {
 		fmt.Fprintf(a.Stderr, "Error writing %s: %v\n", outPath, err)
 		return 1
 	}
 
-	fmt.Fprintf(a.Stdout, "Exported %s rev=%d (%s) to %s\n", deviceName, meta.Revision, meta.Timestamp, outPath)
+	verLabel := meta.Version
+	if verLabel == "" {
+		verLabel = "-"
+	}
+	fmt.Fprintf(a.Stdout, "Exported %s rev=%d ver=%s (%s) to %s\n", deviceName, meta.Revision, verLabel, meta.Timestamp, outPath)
 	return 0
 }

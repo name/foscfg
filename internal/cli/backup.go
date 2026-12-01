@@ -171,12 +171,16 @@ func (a *App) backupOne(dev config.Device, storageDir string, kek []byte, force 
 	if len(shortHash) > 12 {
 		shortHash = shortHash[:12]
 	}
+	verLabel := meta.Version
+	if verLabel == "" {
+		verLabel = "-"
+	}
 	if changed {
-		fmt.Fprintf(a.Stdout, "[SAVED]     %s  rev=%d  size=%dB  sha256=%s  file=%s\n",
-			dev.Name, meta.Revision, meta.SizeBytes, shortHash, meta.Filename)
+		fmt.Fprintf(a.Stdout, "[SAVED]     %s  rev=%d  ver=%s  size=%dB  sha256=%s  file=%s\n",
+			dev.Name, meta.Revision, verLabel, meta.SizeBytes, shortHash, meta.Filename)
 	} else {
-		fmt.Fprintf(a.Stdout, "[UNCHANGED] %s  rev=%d  sha256=%s (matches latest)\n",
-			dev.Name, meta.Revision, shortHash)
+		fmt.Fprintf(a.Stdout, "[UNCHANGED] %s  rev=%d  ver=%s  sha256=%s (matches latest)\n",
+			dev.Name, meta.Revision, verLabel, shortHash)
 	}
 	return dev, nil
 }
