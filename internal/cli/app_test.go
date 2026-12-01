@@ -210,6 +210,14 @@ func TestEndToEndSetupBackupListHistory(t *testing.T) {
 		t.Fatalf("failed to parse generated recovery passphrase from:\n%s", out)
 	}
 
+	code, _, errOut = run("setup", "--init-encryption", "--storage-dir", filepath.Join(homeDir, "backups"))
+	if code == 0 {
+		t.Fatal("expected second setup --init-encryption to fail when already initialized")
+	}
+	if !strings.Contains(errOut, "already initialized") {
+		t.Fatalf("unexpected error on duplicate --init-encryption: %s", errOut)
+	}
+
 	rawCfg, err := os.ReadFile(filepath.Join(homeDir, "config.json"))
 	if err != nil {
 		t.Fatal(err)
