@@ -218,6 +218,23 @@ func TestEndToEndSetupBackupListHistory(t *testing.T) {
 		t.Fatalf("unexpected error on duplicate --init-encryption: %s", errOut)
 	}
 
+	otherStorage := filepath.Join(t.TempDir(), "other-backups")
+	code, _, errOut = run("setup", "--device", "fw-other", "--host", host, "--auth-type", "token", "--token", "valid-token", "--storage-dir", otherStorage)
+	if code == 0 {
+		t.Fatal("expected setup with different --storage-dir to fail once configured")
+	}
+	if !strings.Contains(errOut, "already configured to use storage directory") {
+		t.Fatalf("unexpected error when switching storage-dir: %s", errOut)
+	}
+
+	code, out, errOut = run("status")
+	if code != 0 {
+		t.Fatalf("status failed (%d): %s\n%s", code, out, errOut)
+	}
+	if !strings.Contains(out, "initialized (pbkdf2-sha256") || !strings.Contains(out, "Vault key:     present") {
+		t.Fatalf("unexpected status output:\n%s", out)
+	}
+
 	rawCfg, err := os.ReadFile(filepath.Join(homeDir, "config.json"))
 	if err != nil {
 		t.Fatal(err)
