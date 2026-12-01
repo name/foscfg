@@ -51,17 +51,33 @@ func (a *App) runBackup(args []string) int {
 		return 1
 	}
 
-	cfg, err := config.Load(a.HomeDir)
-	if err != nil {
-		fmt.Fprintf(a.Stderr, "Error loading config: %v\n", err)
-		return 1
-	}
-
 	trigger := "manual"
 	if scheduledFlag {
 		trigger = "scheduled"
 	}
 	startedAt := time.Now()
+
+	release, lockErr := a.acquireLock()
+	if lockErr != nil {
+		msg := fmt.Sprintf("Error: %v", lockErr)
+		fmt.Fprintln(a.Stderr, msg)
+		if cfg, err := config.Load(a.HomeDir); err == nil && !noNotifyFlag {
+			a.notifyBackupFailure(cfg, notify.BackupFailure{
+				Trigger:  trigger,
+				Time:     startedAt,
+				Total:    len(cfg.Devices),
+				FatalErr: msg,
+			})
+		}
+		return 1
+	}
+	defer release()
+
+	cfg, err := config.Load(a.HomeDir)
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "Error loading config: %v\n", err)
+		return 1
+	}
 
 	abort := func(msg string) int {
 		fmt.Fprintln(a.Stderr, msg)

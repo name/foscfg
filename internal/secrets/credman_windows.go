@@ -1,7 +1,6 @@
 package secrets
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"os"
@@ -248,8 +247,7 @@ func ReadSecretPrompt(prompt string) (string, error) {
 		}()
 	}
 
-	reader := bufio.NewReader(os.Stdin)
-	line, err := reader.ReadString('\n')
+	line, err := Stdin.ReadString('\n')
 	if err != nil && len(line) == 0 {
 		return "", err
 	}
