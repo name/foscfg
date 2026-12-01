@@ -103,7 +103,39 @@ Export any revision back to a plaintext `.conf` file for restoring into FortiOS:
 .\foscfg.exe decrypt fw-hq --rev 2 --out .\fw-hq-rev2.conf --recover
 ```
 
-### 6. Schedule a Daily Backup
+### 6. Retention
+After every backup, foscfg prunes old snapshots for that device. By default it keeps **every snapshot from the last 90 days** and, beyond that, **the newest snapshot of each month for 12 months**. Windows are counted back from the device's newest snapshot rather than from today, so backups that stop for a while never age out on their own, and the newest snapshot is always kept.
+
+```powershell
+# Show the current policy
+.\foscfg.exe retention
+
+# Change it (each value must be at least 1)
+.\foscfg.exe retention --keep-daily 30 --keep-monthly 24
+
+# Preview what the policy would delete, then apply it to every device now
+.\foscfg.exe retention --dry-run
+.\foscfg.exe retention --prune
+
+# Turn automatic pruning off or back on
+.\foscfg.exe retention --disable
+.\foscfg.exe retention --enable
+```
+
+### 7. Rotate the Recovery Passphrase
+If your recovery passphrase may have leaked, or you just want to change it, rotate it on the machine that holds the vault key:
+
+```powershell
+# Generates and prints a new passphrase (shown once)
+.\foscfg.exe setup --rotate-recovery
+
+# Or supply your own
+.\foscfg.exe setup --rotate-recovery --recovery-passphrase "<new passphrase>"
+```
+
+Rotation re-wraps the existing vault key under the new passphrase, so every existing backup stays readable and nothing is re-encrypted. The old passphrase stops working against the current `config.json`. Copies of `config.json` taken before the rotation still open with the old passphrase, so delete or replace them. foscfg refuses to rotate if the vault key in Windows Credential Manager can't unlock your existing snapshots.
+
+### 8. Schedule a Daily Backup
 `schedule` registers a daily Windows Task Scheduler task that runs `foscfg backup --scheduled` as **your Windows user** (required so the task can read your secrets from Windows Credential Manager):
 
 ```powershell
@@ -132,7 +164,7 @@ Export any revision back to a plaintext `.conf` file for restoring into FortiOS:
 
 The task runs missed backups as soon as the machine is available, never runs two instances at once, and is stopped after 2 hours. It passes `--home <dir>` so it uses the same data folder you configured it from. If you move `foscfg.exe`, run `schedule` again.
 
-### 7. Microsoft Teams Failure Alerts
+### 9. Microsoft Teams Failure Alerts
 foscfg can post an Adaptive Card to a Teams channel whenever a backup run fails (any device failing, or the run aborting, for example if the vault key is missing). Create a webhook in Teams with **Workflows → "Post to a channel when a webhook request is received"** (legacy Incoming Webhook connector URLs also work), then:
 
 ```powershell

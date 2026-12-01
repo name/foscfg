@@ -122,6 +122,8 @@ func (a *App) Run(args []string) int {
 		return a.runLocked(a.runMigrate, rest)
 	case "status":
 		return a.runStatus(rest)
+	case "retention":
+		return a.runRetention(rest)
 	case "schedule":
 		return a.runLocked(a.runSchedule, rest)
 	case "notify":
@@ -146,6 +148,7 @@ Commands:
   history    Show saved configuration revisions and diffs for a device
   export     Decrypt and export a saved backup snapshot for a device (alias: decrypt)
   migrate    Restore vault key and device credentials on a new server (alias: recover)
+  retention  Show or change how many daily and monthly snapshots are kept, or prune now
   schedule   Create, run, or remove a daily backup task in Windows Task Scheduler
   notify     Configure Microsoft Teams webhook alerts for backup failures
   status     Show configuration, encryption, schedule, and alert status
@@ -161,6 +164,8 @@ Examples:
   foscfg list
   foscfg history fw-hq --diff-latest
   foscfg export fw-hq --rev 2 --out fw-hq.conf
+  foscfg retention --keep-daily 90 --keep-monthly 12
+  foscfg setup --rotate-recovery
   foscfg schedule --at 02:00 --run-logged-off
   foscfg notify teams --test
 

@@ -48,17 +48,25 @@ type teamsStatus struct {
 	LastAlertError string `json:"last_alert_error,omitempty"`
 }
 
+type retentionStatus struct {
+	Enabled     bool `json:"enabled"`
+	KeepDaily   int  `json:"keep_daily"`
+	KeepMonthly int  `json:"keep_monthly"`
+}
+
 type statusReport struct {
-	ConfigFile          string         `json:"config_file"`
-	StorageDir          string         `json:"storage_dir"`
-	EncryptionEnabled   bool           `json:"encryption_enabled"`
-	EncryptionKDF       string         `json:"encryption_kdf,omitempty"`
-	EncryptionInitAt    string         `json:"encryption_initialized_at,omitempty"`
-	VaultKeyInCredStore bool           `json:"vault_key_in_cred_store"`
-	DeviceCount         int            `json:"device_count"`
-	DevicesWithErrors   int            `json:"devices_with_errors"`
-	Schedule            scheduleStatus `json:"schedule"`
-	TeamsWebhook        teamsStatus    `json:"teams_webhook"`
+	ConfigFile          string          `json:"config_file"`
+	StorageDir          string          `json:"storage_dir"`
+	EncryptionEnabled   bool            `json:"encryption_enabled"`
+	EncryptionKDF       string          `json:"encryption_kdf,omitempty"`
+	EncryptionInitAt    string          `json:"encryption_initialized_at,omitempty"`
+	RecoveryRotatedAt   string          `json:"recovery_rotated_at,omitempty"`
+	Retention           retentionStatus `json:"retention"`
+	VaultKeyInCredStore bool            `json:"vault_key_in_cred_store"`
+	DeviceCount         int             `json:"device_count"`
+	DevicesWithErrors   int             `json:"devices_with_errors"`
+	Schedule            scheduleStatus  `json:"schedule"`
+	TeamsWebhook        teamsStatus     `json:"teams_webhook"`
 }
 
 func (a *App) runStatus(args []string) int {
@@ -92,12 +100,16 @@ func (a *App) runStatus(args []string) int {
 		EncryptionEnabled:   cfg.Encryption.Enabled,
 		EncryptionKDF:       cfg.Encryption.KDF,
 		EncryptionInitAt:    cfg.Encryption.InitializedAt,
+		RecoveryRotatedAt:   cfg.Encryption.RecoveryRotatedAt,
 		VaultKeyInCredStore: kekErr == nil,
 		DeviceCount:         len(cfg.Devices),
 		DevicesWithErrors:   errDevices,
 		Schedule:            a.buildScheduleStatus(cfg, time.Now()),
 		TeamsWebhook:        a.buildTeamsStatus(cfg),
 	}
+
+	daily, monthly := cfg.Retention.Effective()
+	rep.Retention = retentionStatus{Enabled: !cfg.Retention.Disabled, KeepDaily: daily, KeepMonthly: monthly}
 
 	if jsonOut {
 		enc := json.NewEncoder(a.Stdout)
@@ -109,6 +121,9 @@ func (a *App) runStatus(args []string) int {
 	encState := "not initialized"
 	if rep.EncryptionEnabled {
 		encState = fmt.Sprintf("initialized (%s, %s)", rep.EncryptionKDF, rep.EncryptionInitAt)
+		if rep.RecoveryRotatedAt != "" {
+			encState += fmt.Sprintf(", recovery passphrase rotated %s", rep.RecoveryRotatedAt)
+		}
 	}
 	kekState := "missing"
 	if rep.VaultKeyInCredStore {
@@ -124,6 +139,7 @@ func (a *App) runStatus(args []string) int {
 		fmt.Fprintf(a.Stdout, " (%d with errors)", rep.DevicesWithErrors)
 	}
 	fmt.Fprintln(a.Stdout)
+	fmt.Fprintf(a.Stdout, "Retention:     %s\n", describeRetention(cfg.Retention))
 	a.printScheduleStatus(rep.Schedule)
 	a.printTeamsStatus(rep.TeamsWebhook)
 	return 0

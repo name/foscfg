@@ -37,6 +37,7 @@ func (a *App) runSetup(args []string) int {
 		removeFlag             bool
 		initEncryptionFlag     bool
 		recoveryPassphraseFlag string
+		rotateRecoveryFlag     bool
 	)
 
 	fs.StringVar(&deviceFlag, "device", "", "Device alias (e.g. fw-hq)")
@@ -54,6 +55,7 @@ func (a *App) runSetup(args []string) int {
 	fs.BoolVar(&removeFlag, "remove", false, "Remove device from inventory and delete stored credentials")
 	fs.BoolVar(&initEncryptionFlag, "init-encryption", false, "Initialize backup encryption and recovery passphrase")
 	fs.StringVar(&recoveryPassphraseFlag, "recovery-passphrase", "", "Custom recovery passphrase (auto-generated if omitted)")
+	fs.BoolVar(&rotateRecoveryFlag, "rotate-recovery", false, "Replace the recovery passphrase (existing backups stay readable; the old passphrase stops working)")
 
 	valueFlags := map[string]bool{
 		"device": true, "host": true, "port": true, "auth-type": true,
@@ -82,6 +84,32 @@ func (a *App) runSetup(args []string) int {
 			return 1
 		}
 		cfg.StorageDir = absDir
+	}
+
+	if rotateRecoveryFlag {
+		if initEncryptionFlag {
+			fmt.Fprintln(a.Stderr, "Error: --rotate-recovery cannot be combined with --init-encryption.")
+			return 1
+		}
+		genPass, rotErr := rotateRecovery(cfg, a.Secrets, recoveryPassphraseFlag)
+		if rotErr != nil {
+			fmt.Fprintf(a.Stderr, "Error rotating recovery passphrase: %v\n", rotErr)
+			return 1
+		}
+		if err := config.Save(a.HomeDir, cfg); err != nil {
+			fmt.Fprintf(a.Stderr, "Error saving config: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(a.Stdout, "Rotated the recovery passphrase. Existing backups remain readable; the previous passphrase no longer unlocks this config.json.")
+		if genPass != "" {
+			fmt.Fprintf(a.Stdout, "New recovery passphrase (save this securely, shown once):\n  %s\n", genPass)
+		} else {
+			fmt.Fprintln(a.Stdout, "New recovery passphrase configured.")
+		}
+		fmt.Fprintln(a.Stdout, "Note: older copies of config.json still open with the previous passphrase; delete or replace them.")
+		if strings.TrimSpace(deviceFlag) == "" && fs.NArg() == 0 {
+			return 0
+		}
 	}
 
 	if initEncryptionFlag {
