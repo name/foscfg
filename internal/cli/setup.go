@@ -81,6 +81,10 @@ func (a *App) runSetup(args []string) int {
 	}
 
 	if initEncryptionFlag {
+		if cfg.Encryption.Enabled || isEncryptionConfigured(cfg, a.Secrets) {
+			fmt.Fprintf(a.Stderr, "Error: backup encryption is already initialized (storage-dir=%s).\n", cfg.StorageDir)
+			return 1
+		}
 		genPass, encErr := initEncryption(cfg, a.Secrets, recoveryPassphraseFlag)
 		if encErr != nil {
 			fmt.Fprintf(a.Stderr, "Error initializing backup encryption: %v\n", encErr)
