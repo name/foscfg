@@ -4,7 +4,7 @@ Local FortiOS configuration backup and history CLI for Windows (`powershell.exe`
 
 ## Key Principles
 - **Windows-native single executable (`foscfg.exe`)**: Zero runtime dependencies, clean exit codes (`0` on success, non-zero on failure).
-- **Strictly read-only on FortiOS targets**: Only uses read-only monitor endpoints (`GET /api/v2/monitor/system/config/backup` and `GET /api/v2/monitor/system/status`), plus `/logincheck` and `/logout` when using session-based username/password authentication. Never pushes config changes, creates API users, reboots, or alters device state.
+- **Strictly read-only on FortiOS targets**: Only uses read-only monitor endpoints (`GET /api/v2/monitor/system/config/backup` and `GET /api/v2/monitor/system/status`), plus `/logincheck` and `/logout` when using session-based username/password authentication. FortiOS 7.6+ rejects `GET` on the config backup endpoint with HTTP 405, so foscfg retries that one endpoint with `POST`; it only generates and downloads the backup file and changes no device state. No other `/api/v2` endpoint is ever called with `POST`. Never pushes config changes, creates API users, reboots, or alters device state.
 - **Secure credential storage**: Stores API tokens, admin passwords, your local vault encryption key, and the Microsoft Teams webhook URL in **Windows Credential Manager** (`advapi32.dll`). Secrets are never written to `config.json`.
 - **Mandatory backup encryption**: Every backup is encrypted on disk with its own unique key, and backups cannot be taken until encryption and a recovery passphrase are configured.
 

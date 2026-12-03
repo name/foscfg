@@ -33,6 +33,7 @@ type Client struct {
 	username   string
 	password   string
 	loggedIn   bool
+	backupPOST bool
 }
 
 type Options struct {
@@ -145,15 +146,45 @@ func (c *Client) ensureAuth(ctx context.Context) error {
 }
 
 func (c *Client) doReadOnlyGET(ctx context.Context, path string) ([]byte, int, error) {
+	return c.do(ctx, http.MethodGet, path, nil)
+}
+
+func (c *Client) csrfToken() string {
+	u, err := url.Parse(c.baseURL)
+	if err != nil {
+		return ""
+	}
+	for _, ck := range c.httpClient.Jar.Cookies(u) {
+		if strings.HasPrefix(ck.Name, "ccsrftoken") {
+			if v := strings.Trim(ck.Value, "\""); v != "" {
+				return v
+			}
+		}
+	}
+	return ""
+}
+
+func (c *Client) do(ctx context.Context, method, path string, body []byte) ([]byte, int, error) {
 	if err := c.ensureAuth(ctx); err != nil {
 		return nil, 0, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	var reqBody io.Reader
+	if body != nil {
+		reqBody = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reqBody)
 	if err != nil {
 		return nil, 0, err
 	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if c.authType == "token" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
+	} else if method != http.MethodGet {
+		if tok := c.csrfToken(); tok != "" {
+			req.Header.Set("X-CSRFTOKEN", tok)
+		}
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -201,17 +232,38 @@ func (c *Client) FetchStatus(ctx context.Context) (SystemStatus, error) {
 
 func (c *Client) DownloadBackup(ctx context.Context, scope, vdom string) ([]byte, error) {
 	q := url.Values{}
+	params := map[string]string{"scope": "global"}
 	if strings.EqualFold(scope, "vdom") && strings.TrimSpace(vdom) != "" {
-		q.Set("scope", "vdom")
-		q.Set("vdom", strings.TrimSpace(vdom))
-	} else {
-		q.Set("scope", "global")
+		params = map[string]string{"scope": "vdom", "vdom": strings.TrimSpace(vdom)}
 	}
-
+	for k, v := range params {
+		q.Set(k, v)
+	}
 	path := "/api/v2/monitor/system/config/backup?" + q.Encode()
-	data, code, err := c.doReadOnlyGET(ctx, path)
-	if err != nil {
-		return nil, err
+
+	var (
+		data []byte
+		code int
+		err  error
+	)
+	if !c.backupPOST {
+		data, code, err = c.doReadOnlyGET(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if c.backupPOST || code == http.StatusMethodNotAllowed {
+		body, err := json.Marshal(params)
+		if err != nil {
+			return nil, err
+		}
+		data, code, err = c.do(ctx, http.MethodPost, path, body)
+		if err != nil {
+			return nil, err
+		}
+		if code >= 200 && code < 300 {
+			c.backupPOST = true
+		}
 	}
 	if code == http.StatusUnauthorized || code == http.StatusForbidden {
 		return nil, fmt.Errorf("backup denied (HTTP %d): verify read-only admin permissions for system config backup", code)
